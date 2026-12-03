@@ -4,11 +4,16 @@ Endereço do app: **https://wesllesricardo.github.io/caixa-agamenon/**
 
 O app funciona em computador, Android e iPhone, inclusive sem internet depois de aberto pela primeira vez. Pedidos, caixa e despesas ficam salvos **no próprio aparelho**. Nada disso vai para a internet.
 
-## Instalar em cada aparelho
+## Baixar o app
 
-- **Windows / Mac (Chrome ou Edge):** abra o endereço e clique no ícone de instalar na barra de endereço (ou menu ⋮ → "Instalar Caixa Pizzaria Agamenon").
-- **Android (Chrome):** abra o endereço → menu ⋮ → "Instalar app" ou "Adicionar à tela inicial".
-- **iPhone (Safari):** abra o endereço → botão Compartilhar → "Adicionar à Tela de Início".
+Página de download: **https://wesllesricardo.github.io/caixa-agamenon/baixar.html**
+
+- **Android:** baixe o arquivo `.apk` no celular e toque nele para instalar (permita "instalar desta fonte" se o celular pedir).
+- **Windows:** baixe o instalador `.exe` e abra. No aviso azul do Windows, clique em "Mais informações → Executar assim mesmo".
+- **iPhone (Safari):** abra o endereço do app → botão Compartilhar → "Adicionar à Tela de Início".
+- **Mac:** abra o endereço no Chrome ou Edge e clique no ícone de instalar na barra de endereço.
+
+Novas versões aparecem na mesma página. No Android e no Windows, basta baixar e instalar por cima: os dados continuam.
 
 O ícone com o logo da Agamenon aparece junto com os outros apps e abre em tela cheia.
 
