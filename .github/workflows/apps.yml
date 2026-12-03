@@ -45,7 +45,8 @@ jobs:
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
         run: |
           if [ -z "$KS_B64" ]; then echo "::warning::Chave de assinatura do Android não configurada (segredo ANDROID_KEYSTORE_B64). APK não gerado."; exit 0; fi
-          echo "$KS_B64" | base64 -d > ks.p12
+          printf '%s' "$KS_B64" | tr -d '\r\n ' | base64 -d > ks.p12
+          export KS_PASS="$(printf '%s' "$KS_PASS" | tr -d '\r\n')"
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT/zipalign" -p -f 4 apps/android/android/app/build/outputs/apk/release/app-release-unsigned.apk alinhado.apk
           "$BT/apksigner" sign --ks ks.p12 --ks-type PKCS12 --ks-pass env:KS_PASS --ks-key-alias agamenon --out Caixa-Agamenon.apk alinhado.apk
