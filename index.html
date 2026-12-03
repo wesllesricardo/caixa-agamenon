@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Pizzaria · Caixa</title>
+  <meta name="theme-color" content="#0C0A09">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Agamenon">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="side">
+      <div class="brand">
+        <img src="icons/icon-192.png" alt="">
+        <div>
+          <strong id="brandName">Pizzaria Agamenon</strong>
+          <span id="caixaBadge" class="caixa-badge">Caixa fechado</span>
+        </div>
+      </div>
+      <nav id="nav">
+        <a data-view="painel"><span class="ic">▦</span><b>Painel</b></a>
+        <a data-view="pedidos"><span class="ic">🧾</span><b>Pedidos</b></a>
+        <a data-view="caixa"><span class="ic">💵</span><b>Caixa</b></a>
+        <a data-view="cardapio"><span class="ic">🍕</span><b>Cardápio</b><i>Menu</i></a>
+        <a data-view="despesas"><span class="ic">📦</span><b>Fornecedores</b><i>Contas</i></a>
+        <a data-view="clientes"><span class="ic">👥</span><b>Clientes</b></a>
+        <a data-view="ajustes"><span class="ic">⚙</span><b>Ajustes</b></a>
+      </nav>
+    </aside>
+    <main id="main"></main>
+  </div>
+  <div id="modal" class="modal" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="js/db.js"></script>
+  <script src="js/pdf.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
