@@ -1,5 +1,5 @@
-// Guarda os arquivos do app para funcionar sem internet.
-const CACHE = 'caixa-pizzaria-v3';
+﻿// Guarda os arquivos do app para funcionar sem internet.
+const CACHE = 'caixa-pizzaria-v4';
 const FILES = ['./', 'index.html', 'css/styles.css', 'js/db.js', 'js/pdf.js', 'js/app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'img/coca-15l.jpg', 'img/coca-2l.jpg', 'img/rochedo-1l.jpg', 'img/rochedo-2l.jpg'];
 
 self.addEventListener('install', e => {
@@ -8,7 +8,7 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
-// Rede primeiro (pega atualizações), cache se estiver sem internet.
+// Rede primeiro (pega atualizaÃ§Ãµes), cache se estiver sem internet.
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   e.respondWith(

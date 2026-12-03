@@ -1,0 +1,8 @@
+apps/desktop/web/
+apps/desktop/dist/
+apps/desktop/node_modules/
+apps/android/www/
+apps/android/android/
+apps/android/node_modules/
+*.p12
+*.pem

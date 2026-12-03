@@ -81,6 +81,7 @@ async function load() {
     S.settings.menuAgamenon = true;
     await saveAll();
   }
+  if (!S.settings.bebidasV2) { atualizarBebidas(); S.settings.bebidasV2 = true; await save('produtos', 'settings'); }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
 
@@ -138,11 +139,27 @@ function seedMenu() {
     doc(12, 'Nutella com Morango', 'Nutella e morango', [24, 32, 42]),
     { ...pz('Doces', 'D13', 'Romeu e Julieta', 'Molho de tomate, mussarela e goiabada cremosa.', A) },
     bd('Chocolate'), bd('Cheddar'), bd('Catupiry'),
-    bb('Coca-Cola 1,5L', 12, 'img/coca-15l.jpg'),
-    bb('Coca-Cola 2L', 13.5, 'img/coca-2l.jpg'),
-    bb('Rochedo Tutifruti 1L', 5, 'img/rochedo-1l.jpg'),
-    bb('Rochedo Tutifruti 2L', 7, 'img/rochedo-2l.jpg'),
+    ...BEBIDAS.map(([nome, preco, foto]) => bb(nome, preco, foto)),
   ];
+}
+// Bebidas (tabela "Refrigerantes gelados")
+const BEBIDAS = [
+  ['Coca-Cola 1,5L', 11, 'img/coca-15l.jpg'],
+  ['Coca-Cola 2L', 13, 'img/coca-2l.jpg'],
+  ['Coca-Cola 2,5L', 16, ''],
+  ['Kuat Guaraná 2L', 10, ''],
+  ['Fanta Laranja 2L', 11, ''],
+  ['Rochedo Tutifruti 1L', 5.5, 'img/rochedo-1l.jpg'],
+  ['Rochedo Tutifruti 2L', 7, 'img/rochedo-2l.jpg'],
+  ['Rochedo Guaraná 2L', 7, ''],
+];
+// Atualiza preços e inclui as bebidas novas em quem já tinha o cardápio (uma vez só)
+function atualizarBebidas() {
+  BEBIDAS.forEach(([nome, preco, foto]) => {
+    const p = S.produtos.find(x => x.categoria === 'bebida' && x.nome === nome);
+    if (p) p.preco = preco;
+    else S.produtos.push({ id: uid(), nome, categoria: 'bebida', descricao: '', foto, preco, custo: 0, ativo: true });
+  });
 }
 
 // ---------- Acesso ----------
@@ -259,15 +276,40 @@ function openModal(title, body, footer = '', cls = '') {
   const first = m.querySelector('input:not([type=checkbox]):not([type=file]),select,textarea');
   if (first && window.innerWidth > 760) setTimeout(() => first.focus(), 30);
 }
-function closeModal() { $('#modal').hidden = true; $('#modal').innerHTML = ''; OM = null; }
+let ASK = null;
+function closeModal() {
+  $('#modal').hidden = true; $('#modal').innerHTML = ''; OM = null;
+  if (ASK) { const r = ASK; ASK = null; r(null); }
+}
+// Pergunta com campo de texto (substitui o prompt do navegador, que não existe no app instalado)
+function askText(title, msg, { placeholder = '', okLabel = 'Confirmar', danger = false } = {}) {
+  return new Promise(res => {
+    openModal(esc(title), `<p style="margin-top:0;white-space:pre-line">${esc(msg)}</p><input type="text" id="ask-in" placeholder="${esc(placeholder)}">`,
+      `<button class="btn" data-act="closeModal">Voltar</button><button class="btn ${danger ? 'danger solid' : 'primary'}" data-act="askOk">${esc(okLabel)}</button>`);
+    ASK = res;
+  });
+}
 const val = id => { const el = document.getElementById(id); return el ? el.value : ''; };
 const chk = id => { const el = document.getElementById(id); return !!(el && el.checked); };
-function download(blob, name) {
+// App Android (Capacitor): arquivos são salvos e compartilhados pelo sistema
+const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+const blobToBase64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
+async function saveFile(blob, name) {
+  if (NATIVE) {
+    try {
+      const { Filesystem, Share } = window.Capacitor.Plugins;
+      const w = await Filesystem.writeFile({ path: name, data: await blobToBase64(blob), directory: 'CACHE' });
+      await Share.share({ title: name, url: w.uri, dialogTitle: 'Salvar ou enviar o arquivo' });
+    } catch (e) { if (!/cancel/i.test(e?.message || '')) alert('Não foi possível salvar o arquivo: ' + (e?.message || e)); }
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a'); a.href = url; a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
+window.saveFile = saveFile;
+const download = saveFile;
 function readPhoto(file) {
   return new Promise((res, rej) => {
     const img = new Image(); const url = URL.createObjectURL(file);
@@ -636,7 +678,25 @@ async function salvarPedido() {
   closeModal(); render();
   toast(novo ? `Pedido #${p.numero} lançado · ${money(p.total)}` : `Pedido #${p.numero} atualizado`);
 }
+function comandaTexto(p) {
+  const c = p.cliente, L = [];
+  L.push(`*${S.settings.nome}*`, `Pedido #${p.numero} · ${fmtDT(p.ts)}`, '');
+  if (c.nome) L.push(c.nome); if (c.telefone) L.push(c.telefone);
+  if (c.endereco) L.push(`${c.endereco}${c.bairro ? ' - ' + c.bairro : ''}`); if (c.ref) L.push(`Ref: ${c.ref}`);
+  L.push('');
+  p.itens.forEach(it => { L.push(`${it.qtd}x ${itemNome(it)} — ${money(it.unit * it.qtd)}`); if (it.obs) L.push(`   > ${it.obs}`); });
+  L.push('', `Entrega: ${money(p.taxaEntrega)}`);
+  if (p.desconto) L.push(`Desconto: -${money(p.desconto)}`);
+  L.push(`*TOTAL: ${money(p.total)}*`, `Pagamento: ${pagTexto(p)}`);
+  if (p.troco) L.push(`Troco para ${money(p.trocoPara)} = levar ${money(p.troco)}`);
+  if (p.obs) L.push(`Obs: ${p.obs}`);
+  return L.join('\n');
+}
 function imprimirComanda(p) {
+  if (NATIVE) {
+    window.Capacitor.Plugins.Share.share({ title: `Pedido #${p.numero}`, text: comandaTexto(p), dialogTitle: 'Enviar ou imprimir a comanda' }).catch(() => {});
+    return;
+  }
   const w = window.open('', '_blank', 'width=380,height=640');
   if (!w) return toast('Permita pop-ups para imprimir a comanda');
   const c = p.cliente;
@@ -1053,6 +1113,10 @@ function vAjustes() {
       <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
       <button class="btn danger" data-act="apagarTudo">Apagar todos os dados</button>
     </div>
+    <div class="card"><h3>📲 Instalar em outro aparelho</h3>
+      <p class="small muted" style="margin-top:0">App para Android, Windows e iPhone. Cada aparelho guarda os próprios dados; use o backup para passar de um para outro.</p>
+      <a class="btn primary" href="https://wesllesricardo.github.io/caixa-agamenon/baixar.html" target="_blank" rel="noopener">Abrir página de download</a>
+    </div>
   </div>`;
 }
 async function salvarAjustes() {
@@ -1170,6 +1234,7 @@ function pdfDespesas() {
    ========================================================================= */
 const ACT = {
   closeModal, goto: el => go(el.dataset.v),
+  askOk() { const r = ASK, v = val('ask-in'); ASK = null; closeModal(); if (r) r(v); },
   novoPedido: () => abrirPedido(null),
   editPedido: el => abrirPedido(S.pedidos.find(p => p.id === el.dataset.id)),
   salvarPedido,
@@ -1182,7 +1247,7 @@ const ACT = {
   },
   async cancelPedido(el) {
     const p = S.pedidos.find(x => x.id === el.dataset.id);
-    const motivo = prompt(`Cancelar o pedido #${p.numero} (${money(p.total)})?\nInforme o motivo:`);
+    const motivo = await askText(`Cancelar pedido #${p.numero}`, `Pedido de ${money(p.total)}. Informe o motivo do cancelamento:`, { placeholder: 'Ex.: cliente desistiu', okLabel: 'Cancelar pedido', danger: true });
     if (motivo === null) return;
     p.status = 'cancelado'; p.motivoCancel = motivo.trim(); (p.historico ||= []).push({ status: 'cancelado', ts: Date.now() });
     await save('pedidos'); rerender(); toast(`Pedido #${p.numero} cancelado`);
@@ -1309,8 +1374,8 @@ const ACT = {
     toast('Backup baixado');
   },
   async apagarTudo() {
-    const r = prompt('Isso apaga TODOS os pedidos, caixas, despesas, clientes e o cardápio deste aparelho.\nFaça um backup antes.\n\nPara confirmar, digite APAGAR:');
-    if (r !== 'APAGAR') return;
+    const r = await askText('Apagar todos os dados', 'Isso apaga TODOS os pedidos, caixas, despesas, clientes e o cardápio deste aparelho.\nFaça um backup antes.\n\nPara confirmar, digite APAGAR:', { placeholder: 'APAGAR', okLabel: 'Apagar tudo', danger: true });
+    if (r?.trim().toUpperCase() !== 'APAGAR') return;
     Object.assign(S, { produtos: [], clientes: [], caixas: [], pedidos: [], movimentos: [], fornecedores: [], despesas: [], seq: { caixa: 0 } });
     await saveAll(); render(); toast('Dados apagados');
   },
@@ -1400,5 +1465,5 @@ window.addEventListener('hashchange', render);
   render();
   // Atualiza o painel/pedidos a cada minuto (horários e status)
   setInterval(() => { if ($('#modal').hidden && ['painel'].includes(curView())) rerender(); }, 60000);
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (!NATIVE && 'serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

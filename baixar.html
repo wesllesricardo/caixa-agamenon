@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Baixar o app · Caixa Pizzaria Agamenon</title>
+  <link rel="icon" href="icons/icon-192.png">
+  <meta name="theme-color" content="#0C0A09">
+  <style>
+    :root { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #F4EDE3; }
+    body { margin: 0; background: #0C0A09; min-height: 100vh; display: flex; justify-content: center; }
+    .wrap { max-width: 560px; width: 100%; padding: 36px 20px 60px; }
+    header { text-align: center; }
+    header img { width: 150px; height: 150px; border-radius: 50%; }
+    h1 { font-size: 26px; margin: 14px 0 4px; letter-spacing: -.01em; }
+    .sub { color: #B8AEA2; margin: 0 0 28px; }
+    .opt { background: #1A1613; border: 1px solid #2E2722; border-radius: 16px; padding: 18px; margin-bottom: 14px; }
+    .opt h2 { margin: 0 0 4px; font-size: 18px; display: flex; gap: 10px; align-items: center; }
+    .opt p { margin: 6px 0 14px; color: #CFC4B6; font-size: 14.5px; line-height: 1.45; }
+    .opt ol { margin: 6px 0 0; padding-left: 20px; color: #CFC4B6; font-size: 14.5px; line-height: 1.6; }
+    .btn { display: flex; justify-content: center; align-items: center; gap: 8px; background: #C8341F; color: #fff; text-decoration: none; font-weight: 600; padding: 14px; border-radius: 12px; font-size: 16px; }
+    .btn:hover { background: #A92A18; }
+    .btn.alt { background: transparent; border: 1px solid #4A3F37; color: #F4EDE3; }
+    .you { outline: 2px solid #C8341F; }
+    .tag { font-size: 11px; background: #C8341F; color: #fff; padding: 2px 8px; border-radius: 99px; font-weight: 700; }
+    small { color: #8F857A; display: block; margin-top: 8px; font-size: 12.5px; }
+    footer { text-align: center; color: #6F665D; font-size: 12.5px; margin-top: 26px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <img src="icons/icon-512.png" alt="Pizzaria Agamenon">
+      <h1>Caixa Pizzaria Agamenon</h1>
+      <p class="sub">Pedidos, caixa, fornecedores e relatórios. Funciona sem internet.</p>
+    </header>
+
+    <section class="opt" id="android">
+      <h2>🤖 Android</h2>
+      <p>Baixe o arquivo no celular e toque nele para instalar. Se o celular pedir, permita "instalar apps desta fonte".</p>
+      <a class="btn" href="https://github.com/wesllesricardo/caixa-agamenon/releases/latest/download/Caixa-Agamenon.apk">⬇ Baixar para Android (.apk)</a>
+    </section>
+
+    <section class="opt" id="windows">
+      <h2>🪟 Windows</h2>
+      <p>Baixe o instalador e abra. Se aparecer o aviso azul do Windows, clique em <b>Mais informações → Executar assim mesmo</b>.</p>
+      <a class="btn" href="https://github.com/wesllesricardo/caixa-agamenon/releases/latest/download/Caixa-Agamenon-Setup.exe">⬇ Baixar para Windows (.exe)</a>
+    </section>
+
+    <section class="opt" id="ios">
+      <h2>🍎 iPhone / iPad</h2>
+      <ol>
+        <li>Abra este site no <b>Safari</b>.</li>
+        <li>Toque em <b>Compartilhar</b> (quadrado com seta).</li>
+        <li>Escolha <b>Adicionar à Tela de Início</b>.</li>
+      </ol>
+      <a class="btn alt" href="./" style="margin-top:14px">Abrir o app</a>
+    </section>
+
+    <section class="opt" id="mac">
+      <h2>💻 Mac ou outro computador</h2>
+      <p>Abra o app no Chrome ou Edge e clique no ícone de instalar na barra de endereço.</p>
+      <a class="btn alt" href="./">Abrir o app</a>
+    </section>
+
+    <footer>Os dados ficam salvos só no aparelho. Faça backup semanal em Ajustes.</footer>
+  </div>
+  <script>
+    const ua = navigator.userAgent;
+    const id = /android/i.test(ua) ? 'android' : /iphone|ipad|ipod/i.test(ua) || (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1) ? 'ios' : /windows/i.test(ua) ? 'windows' : /macintosh/i.test(ua) ? 'mac' : null;
+    if (id) { const s = document.getElementById(id); s.classList.add('you'); s.querySelector('h2').insertAdjacentHTML('beforeend', '<span class="tag">seu aparelho</span>'); s.parentNode.insertBefore(s, document.querySelector('.opt')); }
+  </script>
+</body>
+</html>

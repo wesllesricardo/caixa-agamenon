@@ -164,6 +164,7 @@ const PDF = (() => {
         this.d.text(555, 828, `Página ${i + 1} de ${n}`, { size: 7.5, color: MUTED, align: 'right' });
       });
       const blob = this.d.blob();
+      if (window.saveFile) return window.saveFile(blob, filename);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url; a.download = filename;

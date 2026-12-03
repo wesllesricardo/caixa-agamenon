@@ -1,0 +1,23 @@
+{
+  "name": "caixa-agamenon",
+  "productName": "Caixa Pizzaria Agamenon",
+  "version": "1.0.0",
+  "description": "Pedidos, caixa, fornecedores e relatórios da Pizzaria Agamenon",
+  "author": "Pizzaria Agamenon",
+  "main": "main.js",
+  "build": {
+    "appId": "br.com.agamenon.caixa",
+    "productName": "Caixa Pizzaria Agamenon",
+    "files": ["main.js", "icon.png", "web/**/*"],
+    "win": { "target": "nsis", "icon": "icon.png" },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Caixa Agamenon"
+    },
+    "artifactName": "Caixa-Agamenon-Setup.${ext}"
+  }
+}

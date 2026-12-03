@@ -1,0 +1,91 @@
+# Gera os apps instaláveis (Android .apk e Windows .exe) e publica em "Releases".
+name: Gerar apps
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['index.html', 'css/**', 'js/**', 'img/**', 'icons/**', 'apps/**', '.github/workflows/apps.yml']
+
+concurrency: { group: apps, cancel-in-progress: true }
+
+env:
+  VERSAO: 1.0.${{ github.run_number }}
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Montar projeto Android
+        working-directory: apps/android
+        run: |
+          mkdir -p www
+          cp -r ../../index.html ../../css ../../js ../../icons ../../img ../../manifest.webmanifest www/
+          npm init -y > /dev/null
+          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/filesystem @capacitor/share @capacitor/assets
+          npx cap add android
+          npx capacitor-assets generate --android \
+            --iconBackgroundColor '#000000' --iconBackgroundColorDark '#000000' \
+            --splashBackgroundColor '#000000' --splashBackgroundColorDark '#000000' \
+            || echo "::warning::Não foi possível gerar os ícones; usando o padrão"
+          sed -i -E "s/versionCode [0-9]+/versionCode ${{ github.run_number }}/; s/versionName \"[^\"]*\"/versionName \"$VERSAO\"/" android/app/build.gradle
+          grep -E "versionCode|versionName" android/app/build.gradle
+          npx cap sync android
+      - name: Compilar APK
+        working-directory: apps/android/android
+        run: ./gradlew assembleRelease --no-daemon
+      - name: Assinar APK
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+        run: |
+          if [ -z "$KS_B64" ]; then echo "::warning::Chave de assinatura do Android não configurada (segredo ANDROID_KEYSTORE_B64). APK não gerado."; exit 0; fi
+          echo "$KS_B64" | base64 -d > ks.p12
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/zipalign" -p -f 4 apps/android/android/app/build/outputs/apk/release/app-release-unsigned.apk alinhado.apk
+          "$BT/apksigner" sign --ks ks.p12 --ks-type PKCS12 --ks-pass env:KS_PASS --ks-key-alias agamenon --out Caixa-Agamenon.apk alinhado.apk
+          "$BT/apksigner" verify --print-certs Caixa-Agamenon.apk | head -3
+          rm ks.p12
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: Caixa-Agamenon.apk, if-no-files-found: warn }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Gerar instalador Windows
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          mkdir -p web
+          cp -r ../../index.html ../../css ../../js ../../icons ../../img ../../manifest.webmanifest web/
+          npm version "$VERSAO" --no-git-tag-version
+          npm install --save-dev electron electron-builder
+          npx electron-builder --win --publish never
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: apps/desktop/dist/Caixa-Agamenon-Setup.exe }
+
+  publicar:
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSAO }}
+          name: Caixa Agamenon ${{ env.VERSAO }}
+          make_latest: true
+          files: dist/*
+          body: |
+            **Android:** baixe `Caixa-Agamenon.apk` no celular e toque para instalar.
+            **Windows:** baixe `Caixa-Agamenon-Setup.exe` e siga o instalador.
+            **iPhone:** abra https://wesllesricardo.github.io/caixa-agamenon/ no Safari → Compartilhar → Adicionar à Tela de Início.
