@@ -303,3 +303,5 @@ textarea { resize: vertical; min-height: 60px; }
   .modal .box { border-radius: 0; min-height: 100%; border: 0; }
 }
 @media print { .side, .btn { display: none !important; } }
+
+.cart-item.montando { border: 1px dashed var(--accent-2); border-radius: 8px; padding: 8px 10px; margin-top: 6px; background: var(--accent-soft); }

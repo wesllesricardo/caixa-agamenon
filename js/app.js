@@ -599,7 +599,7 @@ function renderOMLeft() {
         <label class="f">Qtd.<span class="qty" style="height:42px"><button data-act="omQtd" data-d="-1">−</button><b>${OM._qtd}</b><button data-act="omQtd" data-d="1">+</button></span></label>
       </div>
       <button class="btn primary lg mt" style="width:100%;justify-content:center" data-act="omAddPizza" ${OM._sabores.length ? '' : 'disabled'}>
-        ${OM._sabores.length ? `Adicionar pizza · ${money(pr.preco * OM._qtd)}` : 'Escolha o(s) sabor(es)'}
+        ${OM._sabores.length ? `+ Adicionar e escolher outra pizza` : 'Escolha o(s) sabor(es)'}
       </button>`;
   } else {
     const items = S.produtos.filter(p => p.categoria === OM._tab && p.ativo);
@@ -607,9 +607,18 @@ function renderOMLeft() {
       <div class="pick-grid" style="max-height:none">${items.map(p => `<button class="pick" data-act="omAddProd" data-id="${p.id}"><div class="ph" ${photoStyle(p)}>${photoInner(p)}</div><div class="t">${esc(p.nome)}</div><div class="p">${money(p.preco)}</div></button>`).join('')}</div>`;
   }
   $('#om-left').innerHTML = tabs + html;
+  renderOMCart(); renderOMSum();
+}
+// Pizza que está sendo montada (sabor escolhido, sem apertar "Adicionar"): já entra na soma e no pedido
+function pizzaMontada() {
+  if (!OM || !OM._sabores.length) return null;
+  const { preco, custo } = precoPizza(OM._size, OM._sabores, OM._borda);
+  const b = OM._borda ? prod(OM._borda) : null;
+  return { id: uid(), tipo: 'pizza', tamanho: OM._size, sabores: OM._sabores.map(id => ({ id, nome: prod(id).nome })), borda: b ? { id: b.id, nome: b.nome } : null, obs: (OM._obs || '').trim(), qtd: OM._qtd, unit: preco, custo };
 }
 function omTotals() {
-  const sub = r2(sum(OM.itens, i => i.unit * i.qtd));
+  const pm = pizzaMontada();
+  const sub = r2(sum(OM.itens, i => i.unit * i.qtd) + (pm ? pm.unit * pm.qtd : 0));
   const entrega = parseMoney(val('o-entrega'));
   const desc = parseMoney(val('o-desc'));
   return { sub, entrega, desc, total: r2(Math.max(0, sub + entrega - desc)) };
@@ -620,7 +629,10 @@ function renderOMCart() {
     <div class="cart-item"><div><div>${esc(itemNome(it))}</div>${it.obs ? `<div class="small muted">${esc(it.obs)}</div>` : ''}
       <span class="qty small"><button data-act="omItemQtd" data-i="${i}" data-d="-1">−</button>${it.qtd}<button data-act="omItemQtd" data-i="${i}" data-d="1">+</button> × ${money(it.unit)}</span></div>
       <div style="text-align:right;white-space:nowrap"><b>${money(it.unit * it.qtd)}</b><br><button class="x" data-act="omItemDel" data-i="${i}" title="Remover">🗑</button></div></div>`).join('')
-    : '<div class="muted small" style="padding:8px 0">Nenhum item ainda. Escolha à esquerda.</div>';
+    : '';
+  const pm = pizzaMontada();
+  if (pm) $('#om-cart').innerHTML += `<div class="cart-item montando"><div><div>${esc(itemNome(pm))}</div><div class="small muted">escolhida agora · já está na soma</div><span class="small">${pm.qtd} × ${money(pm.unit)}</span></div><div style="text-align:right;white-space:nowrap"><b>${money(pm.unit * pm.qtd)}</b></div></div>`;
+  if (!OM.itens.length && !pm) $('#om-cart').innerHTML = '<div class="muted small" style="padding:8px 0">Nenhum item ainda. Escolha à esquerda.</div>';
 }
 function renderOMPag() {
   if (!OM) return;
@@ -656,7 +668,9 @@ function renderOMSum() {
 async function salvarPedido() {
   const cx = caixaAberto();
   if (!OM || !cx) return;
-  if (!OM.itens.length) return toast('Adicione pelo menos um item');
+  const pm = pizzaMontada();
+  if (pm) { OM.itens.push(pm); Object.assign(OM, { _sabores: [], _borda: null, _obs: '', _qtd: 1, _q: '' }); }
+  if (!OM.itens.length) return toast('Escolha pelo menos um sabor ou item');
   const t = omTotals();
   if (OM.pagamentos.length === 1) OM.pagamentos[0].valor = t.total;
   const pagSum = r2(sum(OM.pagamentos, p => p.valor));
@@ -1324,10 +1338,8 @@ const ACT = {
   omBorda(el) { OM._borda = el.dataset.id || null; renderOMLeft(); },
   omQtd(el) { OM._qtd = Math.max(1, OM._qtd + +el.dataset.d); renderOMLeft(); },
   omAddPizza() {
-    if (!OM._sabores.length) return;
-    const { preco, custo } = precoPizza(OM._size, OM._sabores, OM._borda);
-    const b = OM._borda ? prod(OM._borda) : null;
-    OM.itens.push({ id: uid(), tipo: 'pizza', tamanho: OM._size, sabores: OM._sabores.map(id => ({ id, nome: prod(id).nome })), borda: b ? { id: b.id, nome: b.nome } : null, obs: OM._obs.trim(), qtd: OM._qtd, unit: preco, custo });
+    const pm = pizzaMontada(); if (!pm) return;
+    OM.itens.push(pm);
     Object.assign(OM, { _sabores: [], _borda: null, _obs: '', _qtd: 1, _q: '' });
     renderOMLeft(); renderOMCart(); renderOMSum(); toast('Pizza adicionada');
   },
