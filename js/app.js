@@ -326,21 +326,33 @@ const photoStyle = p => p.foto ? `style="background-image:url('${p.foto}')"` : '
 const photoInner = p => p.foto ? '' : (p.grupo === 'Doces' ? '🍫' : (CAT_ICON[p.categoria] || '🍽'));
 
 // ---------- Roteamento ----------
-const VIEWS = { painel: vPainel, pedidos: vPedidos, caixa: vCaixa, cardapio: vCardapio, despesas: vDespesas, clientes: vClientes, ajustes: vAjustes };
+const VIEWS = { pedidos: vPedidos, caixa: vCaixa, painel: vPainel, mais: vMais, cardapio: vCardapio, despesas: vDespesas, clientes: vClientes, ajustes: vAjustes };
+const SUB_MAIS = ['cardapio', 'despesas', 'clientes', 'ajustes'];
+function vMais() {
+  const item = (v, ic, t, d) => `<a class="mais-item" data-act="goto" data-v="${v}"><span class="ic">${ic}</span><div><b>${t}</b><div class="small muted">${d}</div></div><span class="chev">›</span></a>`;
+  return `<div class="page-head"><h1>Mais</h1></div><div class="mais-list">
+    ${item('cardapio', '🍕', 'Cardápio', 'Sabores, preços, bordas e bebidas')}
+    ${item('despesas', '📦', 'Contas e fornecedores', 'Contas do mês, boletos e fornecedores')}
+    ${item('clientes', '👥', 'Clientes', 'Telefones e endereços salvos')}
+    ${item('ajustes', '⚙', 'Ajustes e backup', 'Nome, taxas, backup e instalar em outro aparelho')}
+  </div>`;
+}
+const viewHtml = v => (SUB_MAIS.includes(v) ? `<a class="back" data-act="goto" data-v="mais">‹ Mais</a>` : '') + VIEWS[v]();
 const curView = () => (location.hash.slice(1) in VIEWS ? location.hash.slice(1) : 'pedidos');
 function go(v) { if (location.hash.slice(1) === v) render(); else location.hash = v; }
 function render() {
   const v = curView();
-  $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.view === v));
+  const navV = SUB_MAIS.includes(v) ? 'mais' : v;
+  $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.view === navV));
   $('#brandName').textContent = S.settings.nome;
   document.title = `${S.settings.nome} · Caixa`;
   const cx = caixaAberto(), b = $('#caixaBadge');
   b.textContent = cx ? `Caixa aberto · ${fmtTime(cx.abertura)}` : 'Caixa fechado';
   b.classList.toggle('open', !!cx);
-  $('#main').innerHTML = VIEWS[v]();
+  $('#main').innerHTML = viewHtml(v);
   window.scrollTo(0, 0);
 }
-function rerender() { const y = window.scrollY; $('#main').innerHTML = VIEWS[curView()](); window.scrollTo(0, y); }
+function rerender() { const y = window.scrollY; $('#main').innerHTML = viewHtml(curView()); window.scrollTo(0, y); }
 
 /* =========================================================================
    PAINEL
@@ -369,144 +381,144 @@ function dadosPeriodo() {
   const desp = S.despesas.filter(d => d.data >= d1 && d.data <= d2);
   return { r, peds, desp, d1, d2, st: calc(peds), totDesp: sum(desp, d => d.valor) };
 }
+const fmtMin = m => { m = Math.max(0, Math.round(m)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${pad(m % 60)}`; };
+const tsStatus = (p, s) => { const h = (p.historico || []).filter(x => x.status === s); return h.length ? h[h.length - 1].ts : null; };
+const LIMITE_ATRASO = 45;   // minutos sem sair = atrasado
+const LIMITE_ENTREGA = 60;  // minutos do pedido até a entrega
 function vPainel() {
-  const { r, peds, desp, d1, d2, st, totDesp } = dadosPeriodo();
-  const lucro = st.fat - st.taxas - st.cmv - totDesp;
-  const umDia = d1 === d2;
-  const cx = caixaAberto();
-  const meta = S.settings.metaDiaria || 0;
-  const metaPct = meta ? Math.min(100, st.fat / meta * 100) : 0;
-  const ativos = cx ? S.pedidos.filter(p => p.caixaId === cx.id) : [];
-  const nPrep = ativos.filter(p => p.status === 'preparo').length, nSaiu = ativos.filter(p => p.status === 'saiu').length;
+  const { r, peds, desp, st, totDesp } = dadosPeriodo();
+  const sobrou = st.fat - totDesp;
+  const per = (k, t) => `<button class="${UI.periodo === k ? 'on' : ''}" data-act="periodo" data-p="${k}">${t}</button>`;
+  const head = `
+  <div class="page-head">
+    <h1>Resultado</h1>
+    <button class="btn" data-act="pdfPeriodo">⬇ Relatório em PDF</button>
+    <div class="sub">${esc(r.label)}</div>
+  </div>
+  <div class="filters"><div class="tabs">${per('caixa', 'Caixa atual')}${per('hoje', 'Hoje')}${per('7d', '7 dias')}${per('30d', '30 dias')}${per('mes', 'Este mês')}</div></div>`;
+  const kpis = `
+  <div class="grid g4 kpis">
+    <div class="card kpi"><div class="label">⬆ Entrou</div><div class="value pos">${money(st.fat)}</div><div class="foot">${st.pedidos} pedido(s)</div></div>
+    <div class="card kpi"><div class="label">⬇ Saiu</div><div class="value neg">${money(totDesp)}</div><div class="foot">${desp.length} gasto(s)</div></div>
+    <div class="card kpi accent"><div class="label">= Sobrou</div><div class="value">${money(sobrou)}</div><div class="foot">entrou − saiu</div></div>
+    <div class="card kpi"><div class="label">Ticket médio</div><div class="value">${money(st.ticket)}</div><div class="foot">${num(st.pizzas)} pizza(s)</div></div>
+  </div>`;
+  if (!peds.length && !desp.length) return head + kpis + `<div class="card empty mt">Nenhum pedido neste período ainda.</div>`;
 
-  // Vendas ao longo do tempo
-  let serie;
-  if (umDia) serie = hourSeries(st.hora);
-  else {
-    serie = []; let d = d1, guard = 0;
-    while (d <= d2 && guard++ < 400) { const [, m, dd] = d.split('-'); serie.push({ label: `${dd}/${m}`, value: st.dia[d]?.valor || 0, tip: fmtD(d) }); d = addDays(d, 1); }
-  }
-  const pagData = Object.keys(PAG).filter(k => st.pag[k]).map(k => ({ label: PAG[k], value: st.pag[k].valor, sub: `${st.pag[k].qtd} ped.` })).sort((a, b) => b.value - a.value);
-  const sabRank = Object.entries(st.sabores).sort((a, b) => b[1] - a[1]);
-  const top = sabRank.slice(0, 8).map(([k, v]) => ({ label: k, value: v }));
-  const ativosPizza = S.produtos.filter(p => p.categoria === 'pizza' && p.ativo);
-  const menos = ativosPizza.map(p => ({ label: p.nome, value: st.sabores[p.nome] || 0 })).sort((a, b) => a.value - b.value).slice(0, 5);
-  const prods = Object.entries(st.produtos).sort((a, b) => b[1].qtd - a[1].qtd).slice(0, 8).map(([k, v]) => ({ label: k, value: v.qtd, sub: money(v.valor) }));
-  const lim = addDays(todayStr(), 7);
-  const contas = S.despesas.filter(d => !d.pago && d.vencimento && d.vencimento <= lim).sort((a, b) => a.vencimento.localeCompare(b.vencimento));
+  // O que está dando certo
+  const top = Object.entries(st.sabores).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => ({ label: k, value: v }));
+  const beb = Object.entries(st.produtos).sort((a, b) => b[1].qtd - a[1].qtd)[0];
+  const picoH = st.horaQtd.reduce((m, v, h) => v > st.horaQtd[m] ? h : m, 0);
+  const pagTop = Object.entries(st.pag).sort((a, b) => b[1].qtd - a[1].qtd)[0];
+  const linhas = [
+    st.horaQtd[picoH] ? `🕖 Horário mais forte: <b>${pad(picoH)}h às ${pad((picoH + 1) % 24)}h</b> (${st.horaQtd[picoH]} pedido(s))` : '',
+    beb ? `🥤 Mais vendido fora as pizzas: <b>${esc(beb[0])}</b> (${qtyFmt(beb[1].qtd)})` : '',
+    pagTop ? `💳 Pagamento mais usado: <b>${PAG[pagTop[0]]}</b> (${pagTop[1].qtd}×)` : '',
+  ].filter(Boolean);
+
+  // O que precisa de atenção
+  const validos = peds.filter(p => p.status !== 'cancelado');
+  const tSaida = validos.map(p => { const t = tsStatus(p, 'saiu'); return t ? (t - p.ts) / 60000 : null; }).filter(x => x != null);
+  const tEnt = validos.map(p => { const t = tsStatus(p, 'entregue'); return t ? (t - p.ts) / 60000 : null; }).filter(x => x != null);
+  const media = a => a.length ? sum(a) / a.length : 0;
+  const demorados = tEnt.filter(m => m > LIMITE_ENTREGA).length;
+  const canc = peds.filter(p => p.status === 'cancelado');
+  const motivos = {};
+  canc.forEach(p => { const m = (p.motivoCancel || '').trim() || 'sem motivo'; motivos[m] = (motivos[m] || 0) + 1; });
+  const parados = S.produtos.filter(p => p.categoria === 'pizza' && p.ativo && !st.sabores[p.nome]);
+  const alertas = [];
+  if (canc.length) alertas.push(`<div class="alert bad">✕ <b>${canc.length} pedido(s) cancelado(s)</b> · ${money(st.valorCancelado)} perdidos<div class="small" style="width:100%">Motivos: ${Object.entries(motivos).map(([m, n]) => `${esc(m)} (${n})`).join(', ')}</div></div>`);
+  if (tSaida.length) alertas.push(`<div class="alert ${media(tSaida) > LIMITE_ATRASO ? 'warn' : 'info'}">⏱ O pedido leva em média <b>${fmtMin(media(tSaida))}</b> para sair${tEnt.length ? ` e <b>${fmtMin(media(tEnt))}</b> até chegar no cliente` : ''}.</div>`);
+  if (demorados) alertas.push(`<div class="alert warn">🛵 <b>${demorados} entrega(s)</b> passaram de ${LIMITE_ENTREGA} min.</div>`);
+  if (validos.length >= 15 && parados.length) alertas.push(`<div class="alert info">🍕 <b>${parados.length} sabor(es) não venderam</b> neste período: <span class="small">${parados.slice(0, 12).map(p => esc(p.nome)).join(', ')}${parados.length > 12 ? '…' : ''}</span></div>`);
+  if (sobrou < 0) alertas.push(`<div class="alert bad">⬇ Saiu mais dinheiro do que entrou: <b>${money(-sobrou)}</b> a menos.</div>`);
+  if (!alertas.length) alertas.push(`<div class="alert good">👍 Nada fora do normal neste período.</div>`);
+
   const despCat = {};
   desp.forEach(d => despCat[d.categoria] = (despCat[d.categoria] || 0) + d.valor);
   const despData = Object.entries(despCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ label: DESP_CATS[k] || k, value: v }));
-  const semCusto = S.produtos.some(p => p.ativo && p.categoria === 'pizza' && !SIZES.some(s => +p.custos?.[s]));
 
-  const per = (k, t) => `<button class="${UI.periodo === k ? 'on' : ''}" data-act="periodo" data-p="${k}">${t}</button>`;
-  return `
-  <div class="page-head">
-    <h1>Painel</h1>
-    <button class="btn" data-act="pdfPeriodo">⬇ Relatório do período (PDF)</button>
-    <button class="btn primary" data-act="novoPedido">+ Novo pedido</button>
-    <div class="sub">${esc(r.label)}</div>
-  </div>
-  <div class="filters">
-    <div class="tabs">${per('caixa', 'Caixa atual')}${per('hoje', 'Hoje')}${per('7d', '7 dias')}${per('30d', '30 dias')}${per('mes', 'Este mês')}${per('custom', 'Escolher datas')}</div>
-    ${UI.periodo === 'custom' ? `<input type="date" value="${UI.de}" data-chg="de"> até <input type="date" value="${UI.ate}" data-chg="ate">` : ''}
-  </div>
-  ${cx && (nPrep || nSaiu) ? `<div class="alert info" style="margin-bottom:14px">🍕 Agora: <b>${nPrep}</b> em preparo · <b>${nSaiu}</b> saiu para entrega <button class="btn sm" data-act="goto" data-v="pedidos">Ver pedidos</button></div>` : ''}
-  ${!cx ? `<div class="alert warn" style="margin-bottom:14px">O caixa está fechado. <button class="btn sm" data-act="goto" data-v="caixa">Abrir caixa</button></div>` : ''}
-  <div class="grid g4 kpis">
-    <div class="card kpi accent"><div class="label">Faturamento</div><div class="value">${money(st.fat)}</div>
-      ${umDia && meta ? `<div class="progress"><i style="width:${metaPct}%"></i></div><div class="foot">${num(metaPct)}% da meta de ${money(meta)}</div>` : `<div class="foot">${st.pizzas} pizzas vendidas</div>`}</div>
-    <div class="card kpi"><div class="label">Pedidos</div><div class="value">${st.pedidos}</div><div class="foot">${st.cancelados ? `${st.cancelados} cancelado(s) · ${money(st.valorCancelado)}` : 'nenhum cancelado'}</div></div>
-    <div class="card kpi"><div class="label">Ticket médio</div><div class="value">${money(st.ticket)}</div><div class="foot">valor médio por pedido</div></div>
-    <div class="card kpi"><div class="label">Lucro estimado</div><div class="value ${lucro >= 0 ? 'pos' : 'neg'}">${money(lucro)}</div><div class="foot">vendas − taxas − insumos − despesas</div></div>
-  </div>
-  <div class="grid g4 kpis mt">
-    <div class="card kpi"><div class="label">Despesas lançadas</div><div class="value">${money(totDesp)}</div><div class="foot">${desp.length} lançamento(s) no período</div></div>
-    <div class="card kpi"><div class="label">Taxas da maquininha</div><div class="value">${money(st.taxas)}</div><div class="foot">recebido líquido: ${money(st.fat - st.taxas)}</div></div>
-    <div class="card kpi"><div class="label">Custo dos insumos (CMV)</div><div class="value">${money(st.cmv)}</div><div class="foot">${semCusto ? '⚠ há pizzas sem custo cadastrado' : st.fat ? `${num(st.cmv / st.fat * 100)}% do faturamento` : '—'}</div></div>
-    <div class="card kpi"><div class="label">Taxas de entrega</div><div class="value">${money(st.entrega)}</div><div class="foot">descontos dados: ${money(st.desconto)}</div></div>
-  </div>
-  <div class="grid g3 mt">
-    <div class="card span2"><h3>${umDia ? 'Faturamento por hora' : 'Faturamento por dia'}</h3>${vbars(serie)}</div>
-    <div class="card"><h3>Formas de pagamento</h3>${hbars(pagData)}</div>
-    <div class="card span2"><h3>Pedidos por horário <span class="muted small">horário de pico</span></h3>${vbars(hourSeries(st.horaQtd), v => `${v} pedido(s)`)}</div>
-    <div class="card"><h3>Contas a vencer <span class="muted small">próximos 7 dias</span></h3>
-      ${contas.length ? `<div class="table-wrap"><table><tbody>${contas.slice(0, 8).map(d => `<tr><td>${esc(d.descricao)}<div class="small muted">${fmtD(d.vencimento)}</div></td><td class="r"><b>${money(d.valor)}</b><br><span class="chip ${despStatus(d)}">${DESP_STATUS_TXT[despStatus(d)]}</span></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nenhuma conta vencendo. 👍</div>'}
-      <div class="mt"><button class="btn sm" data-act="goto" data-v="despesas">Ver todas as contas</button></div></div>
-    <div class="card"><h3>Sabores mais vendidos</h3>${hbars(top, v => qtyFmt(v))}</div>
-    <div class="card"><h3>Sabores menos vendidos</h3>${ativosPizza.length ? hbars(menos, v => qtyFmt(v)) : '<div class="empty">Cadastre pizzas no cardápio.</div>'}</div>
-    <div class="card"><h3>Bebidas e outros itens</h3>${hbars(prods, v => qtyFmt(v))}</div>
-    <div class="card span2"><h3>Despesas por categoria</h3>${hbars(despData)}</div>
-    <div class="card"><h3>Resultado do período</h3>
-      <div class="sumline"><span>Faturamento</span><b>${money(st.fat)}</b></div>
-      <div class="sumline"><span class="muted">− Taxas maquininha</span><span>${money(st.taxas)}</span></div>
-      <div class="sumline"><span class="muted">− Insumos (CMV)</span><span>${money(st.cmv)}</span></div>
-      <div class="sumline"><span class="muted">− Despesas</span><span>${money(totDesp)}</span></div>
-      <div class="sumline big"><span>Lucro estimado</span><span class="${lucro >= 0 ? 'pos' : 'neg'}">${money(lucro)}</span></div>
+  return head + kpis + `
+  <div class="grid g2 mt">
+    <div class="card good-top"><h3>✅ O que está dando certo</h3>
+      <div class="small muted" style="margin-bottom:8px">Sabores campeões</div>
+      ${top.length ? hbars(top, v => qtyFmt(v)) : '<div class="empty">Nenhuma pizza vendida ainda.</div>'}
+      ${linhas.length ? `<div class="facts mt">${linhas.map(l => `<div>${l}</div>`).join('')}</div>` : ''}
     </div>
+    <div class="card warn-top"><h3>⚠ O que precisa de atenção</h3><div class="stack">${alertas.join('')}</div></div>
+    <div class="card"><h3>Pedidos por horário</h3>${vbars(hourSeries(st.horaQtd), v => `${v} pedido(s)`)}</div>
+    <div class="card"><h3>Para onde foi o dinheiro</h3>${despData.length ? hbars(despData) : '<div class="empty">Nenhuma saída registrada.</div>'}</div>
   </div>`;
 }
 
 /* =========================================================================
    PEDIDOS
    ========================================================================= */
-function pedidosVisiveis() {
-  let list;
-  if (UI.pedEscopo === 'caixa') { const cx = ultimoCaixa(); list = cx ? S.pedidos.filter(p => p.caixaId === cx.id) : []; }
-  else list = S.pedidos.filter(p => bizDay(p.ts) === UI.pedData);
-  const f = UI.pedFiltro;
-  if (f === 'ativos') list = list.filter(p => p.status === 'preparo' || p.status === 'saiu');
-  else if (f !== 'todos') list = list.filter(p => p.status === f);
-  const q = UI.busca.trim().toLowerCase();
-  if (q) list = list.filter(p => [p.numero, p.cliente.nome, p.cliente.telefone, p.cliente.endereco, p.cliente.bairro, ...p.itens.map(itemNome)].join(' ').toLowerCase().includes(q));
-  return list.sort((a, b) => b.ts - a.ts);
-}
-function orderCard(p, editavel) {
-  const sb = (s, t) => `<button class="${p.status === s ? 'on ' + s : ''}" data-act="status" data-id="${p.id}" data-s="${s}">${t}</button>`;
-  const c = p.cliente;
+function orderCard(p) {
+  const c = p.cliente, id = p.id;
+  const b = (s, txt, cls = 'btn sm ghost', title = '') => `<button class="${cls}" data-act="status" data-id="${id}" data-s="${s}"${title ? ` title="${title}"` : ''}>${txt}</button>`;
+  let tempo = '', next = '', back = '';
+  if (p.status === 'preparo') {
+    const m = (Date.now() - p.ts) / 60000;
+    tempo = `<span class="tempo ${m >= LIMITE_ATRASO ? 'late' : ''}">⏱ ${fmtMin(m)}</span>`;
+    next = b('saiu', '🛵 Saiu para entrega', 'btn primary go');
+  } else if (p.status === 'saiu') {
+    tempo = `<span class="tempo">🛵 há ${fmtMin((Date.now() - (tsStatus(p, 'saiu') || p.ts)) / 60000)}</span>`;
+    next = b('entregue', '✔ Entregue', 'btn good go');
+    back = b('preparo', '↩', 'btn sm ghost', 'Voltar para "ainda não saiu"');
+  } else if (p.status === 'entregue') {
+    const t = tsStatus(p, 'entregue');
+    tempo = t ? `<span class="tempo">em ${fmtMin((t - p.ts) / 60000)}</span>` : '';
+    back = b('saiu', '↩ Desfazer');
+  }
   return `<div class="order ${p.status}">
-    <div class="top"><span class="num">#${p.numero}</span><span class="muted small">${fmtTime(p.ts)}</span><span class="chip ${p.status}">${STATUS[p.status]}</span></div>
-    ${c.nome || c.telefone || c.endereco ? `<div class="who"><b>${esc(c.nome || 'Cliente')}</b>${c.telefone ? ` · ${esc(c.telefone)}` : ''}${c.endereco ? `<br>📍 ${esc(c.endereco)}${c.bairro ? ' – ' + esc(c.bairro) : ''}` : ''}${c.ref ? `<br><span class="muted small">Ref.: ${esc(c.ref)}</span>` : ''}</div>` : ''}
+    <div class="top"><span class="num">#${p.numero}</span><span class="muted small">${fmtTime(p.ts)}</span>${tempo}</div>
+    ${c.nome || c.endereco || c.telefone ? `<div class="who"><b>${esc(c.nome || c.telefone || 'Cliente')}</b>${c.bairro ? ` · ${esc(c.bairro)}` : ''}${c.endereco ? `<br><span class="muted small">📍 ${esc(c.endereco)}${c.ref ? ' · ' + esc(c.ref) : ''}</span>` : ''}</div>` : ''}
     <ul>${p.itens.map(it => `<li>${it.qtd}× ${esc(itemNome(it))}${it.obs ? ` <i class="muted">(${esc(it.obs)})</i>` : ''}</li>`).join('')}</ul>
     ${p.obs ? `<div class="small muted">Obs.: ${esc(p.obs)}</div>` : ''}
     <div class="bottom"><span class="small">${esc(pagTexto(p))}${p.troco ? ` · <b>troco ${money(p.troco)}</b>` : ''}</span><span class="total">${money(p.total)}</span></div>
     ${p.status === 'cancelado' ? `<div class="small muted">Motivo: ${esc(p.motivoCancel || '—')}</div>` : ''}
-    <div class="btn-row" style="justify-content:space-between">
-      ${p.status !== 'cancelado' && editavel ? `<div class="status-btns">${sb('preparo', 'Em preparo')}${sb('saiu', 'Saiu')}${sb('entregue', 'Entregue')}</div>` : '<span></span>'}
-      <div class="btn-row">
-        <button class="btn sm" data-act="comanda" data-id="${p.id}" title="Imprimir comanda">🖨</button>
-        ${editavel && p.status !== 'cancelado' ? `<button class="btn sm" data-act="editPedido" data-id="${p.id}">Editar</button><button class="btn sm danger" data-act="cancelPedido" data-id="${p.id}">Cancelar</button>` : ''}
-        ${editavel && p.status === 'cancelado' ? `<button class="btn sm" data-act="reativar" data-id="${p.id}">Reativar</button>` : ''}
-      </div>
+    <div class="actions">${next}<span class="sp"></span>${back}
+      <button class="btn sm ghost" data-act="comanda" data-id="${id}" title="Imprimir / enviar comanda">🖨</button>
+      ${p.status === 'cancelado'
+        ? `<button class="btn sm ghost" data-act="reativar" data-id="${id}">Reativar</button>`
+        : `<button class="btn sm ghost" data-act="editPedido" data-id="${id}" title="Editar">✎</button><button class="btn sm ghost danger" data-act="cancelPedido" data-id="${id}" title="Cancelar pedido">✕</button>`}
     </div>
+  </div>`;
+}
+function cardAbrirCaixa() {
+  const ult = [...S.caixas].filter(c => c.status === 'fechado').sort((a, b) => b.abertura - a.abertura)[0];
+  return `<div class="card open-box">
+    <h3>💵 Abrir o caixa do dia</h3>
+    <p class="muted small" style="margin-top:0">Quanto dinheiro tem na gaveta para troco? Depois é só lançar os pedidos.</p>
+    <label class="f">Dinheiro de troco na gaveta (R$)<input type="text" inputmode="decimal" id="cx-fundo" placeholder="0,00" value="${ult?.contadoProximo ? mIn(ult.contadoProximo) : ''}"></label>
+    <button class="btn primary lg mt" style="width:100%;justify-content:center" data-act="abrirCaixa">Abrir caixa</button>
   </div>`;
 }
 function vPedidos() {
   const cx = caixaAberto();
-  const list = pedidosVisiveis();
-  const opt = (k, t) => `<option value="${k}" ${UI.pedFiltro === k ? 'selected' : ''}>${t}</option>`;
-  const base = UI.pedEscopo === 'caixa' ? (ultimoCaixa() ? S.pedidos.filter(p => p.caixaId === ultimoCaixa().id) : []) : S.pedidos.filter(p => bizDay(p.ts) === UI.pedData);
-  const cnt = s => base.filter(p => p.status === s).length;
+  if (!cx) return `<div class="page-head"><h1>Pedidos</h1><div class="sub">O caixa está fechado.</div></div>${cardAbrirCaixa()}`;
+  const peds = S.pedidos.filter(p => p.caixaId === cx.id);
+  const by = s => peds.filter(p => p.status === s);
+  const prep = by('preparo').sort((a, b) => a.ts - b.ts);
+  const saiu = by('saiu').sort((a, b) => (tsStatus(a, 'saiu') || a.ts) - (tsStatus(b, 'saiu') || b.ts));
+  const ent = by('entregue').sort((a, b) => b.ts - a.ts);
+  const canc = by('cancelado').sort((a, b) => b.ts - a.ts);
+  const vendido = sum(peds.filter(p => p.status !== 'cancelado'), p => p.total);
+  const lane = (cls, titulo, list, vazio) => `<section class="lane ${cls}"><h2>${titulo} <span class="count">${list.length}</span></h2>${list.length ? list.map(orderCard).join('') : `<div class="empty">${vazio}</div>`}</section>`;
+  const fold = (titulo, list) => list.length ? `<details class="fold mt"><summary>${titulo} <span class="count">${list.length}</span></summary><div class="order-list mt">${list.map(orderCard).join('')}</div></details>` : '';
   return `
   <div class="page-head">
     <h1>Pedidos</h1>
-    <button class="btn primary lg" data-act="novoPedido" ${cx ? '' : 'disabled'}>+ Novo pedido</button>
-    <div class="sub">${cx ? `Caixa nº ${cx.numero} aberto desde ${fmtDT(cx.abertura)}` : 'Caixa fechado'}</div>
+    <button class="btn primary lg" data-act="novoPedido">+ Novo pedido</button>
+    <div class="sub">Caixa aberto às ${fmtTime(cx.abertura)} · ${peds.length - canc.length} pedido(s) · <b>${money(vendido)}</b> vendidos</div>
   </div>
-  ${!cx ? `<div class="alert warn" style="margin-bottom:14px">Para lançar pedidos, abra o caixa primeiro. <button class="btn sm primary" data-act="goto" data-v="caixa">Abrir caixa</button></div>` : ''}
-  <div class="grid g4 kpis" style="margin-bottom:14px">
-    <div class="card kpi"><div class="label">Em preparo</div><div class="value" style="color:var(--warn)">${cnt('preparo')}</div></div>
-    <div class="card kpi"><div class="label">Saiu p/ entrega</div><div class="value" style="color:var(--info)">${cnt('saiu')}</div></div>
-    <div class="card kpi"><div class="label">Entregues</div><div class="value" style="color:var(--good)">${cnt('entregue')}</div></div>
-    <div class="card kpi"><div class="label">Total vendido</div><div class="value">${money(sum(base.filter(p => p.status !== 'cancelado'), p => p.total))}</div></div>
+  <div class="lanes">
+    ${lane('preparo', '🔥 Ainda não saíram', prep, 'Nenhum pedido esperando.')}
+    ${lane('saiu', '🛵 Saíram para entrega', saiu, 'Nenhuma entrega na rua.')}
   </div>
-  <div class="filters">
-    <select data-chg="pedEscopo"><option value="caixa" ${UI.pedEscopo === 'caixa' ? 'selected' : ''}>${cx ? 'Caixa atual' : 'Último caixa'}</option><option value="data" ${UI.pedEscopo === 'data' ? 'selected' : ''}>Por data</option></select>
-    ${UI.pedEscopo === 'data' ? `<input type="date" value="${UI.pedData}" data-chg="pedData">` : ''}
-    <select data-chg="pedFiltro">${opt('ativos', 'Em andamento')}${opt('todos', 'Todos')}${opt('preparo', 'Em preparo')}${opt('saiu', 'Saiu p/ entrega')}${opt('entregue', 'Entregues')}${opt('cancelado', 'Cancelados')}</select>
-    <input type="search" placeholder="Buscar nº, cliente, sabor…" value="${esc(UI.busca)}" data-inp="busca">
-  </div>
-  <div id="orderList">${list.length ? `<div class="order-list">${list.map(p => orderCard(p, !!cx && p.caixaId === cx.id)).join('')}</div>` : `<div class="card empty">${UI.pedFiltro === 'ativos' ? 'Nenhum pedido em andamento.' : 'Nenhum pedido encontrado.'}</div>`}</div>`;
+  ${fold('✔ Entregues', ent)}
+  ${fold('✕ Cancelados', canc)}`;
 }
 
 // ----- Modal de pedido -----
@@ -722,63 +734,97 @@ function imprimirComanda(p) {
 /* =========================================================================
    CAIXA
    ========================================================================= */
+const SAIDA_CATS = ['fornecedor', 'motoboy', 'embalagens', 'gas', 'funcionarios', 'manutencao', 'outros'];
+function saidasCaixa(cx) {
+  const movIds = new Set(S.movimentos.filter(m => m.caixaId === cx.id).map(m => m.id));
+  const desp = S.despesas.filter(d => d.caixaId === cx.id || (d.movId && movIds.has(d.movId))).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  const retiradas = S.movimentos.filter(m => m.caixaId === cx.id && m.tipo === 'sangria' && !m.despesaId);
+  const suprimentos = S.movimentos.filter(m => m.caixaId === cx.id && m.tipo === 'suprimento');
+  return { desp, retiradas, suprimentos, tot: sum(desp, d => d.valor) };
+}
 function vCaixa() {
   const cx = caixaAberto();
-  const hist = [...S.caixas].filter(c => c.status === 'fechado').sort((a, b) => b.abertura - a.abertura);
+  const hist = [...S.caixas].filter(c => c.status === 'fechado').sort((a, b) => b.abertura - a.abertura).slice(0, 30);
   const histHtml = `
     <div class="card mt"><h3>Caixas anteriores</h3>
-    ${hist.length ? `<div class="table-wrap"><table><thead><tr><th>Nº</th><th>Abertura</th><th>Fechamento</th><th class="r">Pedidos</th><th class="r">Faturamento</th><th class="r">Diferença</th><th></th></tr></thead><tbody>
-    ${hist.map(c => { const r = caixaResumo(c); return `<tr><td>${c.numero}</td><td>${fmtDT(c.abertura)}</td><td>${fmtDT(c.fechamento)}</td><td class="r">${r.st.pedidos}</td><td class="r">${money(r.st.fat)}</td>
-      <td class="r ${Math.abs(c.diferenca) < 0.01 ? '' : c.diferenca > 0 ? 'pos' : 'neg'}">${Math.abs(c.diferenca) < 0.01 ? 'OK' : (c.diferenca > 0 ? '+' : '') + money(c.diferenca)}</td>
+    ${hist.length ? `<div class="table-wrap"><table><thead><tr><th>Dia</th><th class="r">Pedidos</th><th class="r">Entrou</th><th class="r">Saiu</th><th class="r">Gaveta</th><th></th></tr></thead><tbody>
+    ${hist.map(c => { const r = caixaResumo(c), s = saidasCaixa(c); return `<tr><td>${fmtDT(c.abertura)}</td><td class="r">${r.st.pedidos}</td><td class="r pos">${money(r.st.fat)}</td><td class="r neg">${money(s.tot)}</td>
+      <td class="r ${Math.abs(c.diferenca) < 0.01 ? '' : c.diferenca > 0 ? 'pos' : 'neg'}">${Math.abs(c.diferenca) < 0.01 ? 'bateu' : (c.diferenca > 0 ? 'sobrou ' : 'faltou ') + money(Math.abs(c.diferenca))}</td>
       <td class="r"><button class="btn sm" data-act="pdfCaixa" data-id="${c.id}">⬇ PDF</button></td></tr>`; }).join('')}
     </tbody></table></div>` : '<div class="empty">Nenhum caixa fechado ainda.</div>'}</div>`;
+  if (!cx) return `<div class="page-head"><h1>Caixa</h1><div class="sub">O caixa está fechado.</div></div>${cardAbrirCaixa()}${histHtml}`;
 
-  if (!cx) {
-    return `<div class="page-head"><h1>Caixa</h1><div class="sub">Abra o caixa no início do expediente informando o dinheiro de troco na gaveta.</div></div>
-    <div class="card" style="max-width:520px">
-      <h3>💵 Abrir caixa</h3>
-      <div class="form-grid">
-        <label class="f">Fundo de troco (R$)<input type="text" inputmode="decimal" id="cx-fundo" placeholder="0,00" value="${hist[0]?.contadoProximo ? mIn(hist[0].contadoProximo) : ''}"></label>
-        <label class="f">Responsável<input type="text" id="cx-resp" placeholder="Quem está no caixa"></label>
-        <label class="f full">Observação<input type="text" id="cx-obs"></label>
-      </div>
-      <button class="btn primary lg mt" data-act="abrirCaixa">Abrir caixa</button>
-    </div>${histHtml}`;
-  }
-  const r = caixaResumo(cx);
-  const st = r.st;
+  const r = caixaResumo(cx), st = r.st, s = saidasCaixa(cx);
+  const sobrou = st.fat - s.tot;
   const pend = r.peds.filter(p => p.status === 'preparo' || p.status === 'saiu').length;
+  const linhaSaida = d => `<tr><td>${esc(d.descricao)}<div class="small muted">${esc(DESP_CATS[d.categoria] || d.categoria)} · ${esc(FORMAS_DESP[d.formaPagamento] || '')}</div></td>
+    <td class="r neg"><b>− ${money(d.valor)}</b><br><button class="btn sm ghost danger" data-act="delSaida" data-id="${d.id}">Excluir</button></td></tr>`;
+  const linhaMov = m => `<tr><td>${m.tipo === 'sangria' ? 'Retirada' : 'Colocou troco'}<div class="small muted">${fmtTime(m.ts)}${m.motivo ? ' · ' + esc(m.motivo) : ''} · não conta como gasto</div></td>
+    <td class="r"><b>${m.tipo === 'sangria' ? '−' : '+'} ${money(m.valor)}</b><br><button class="btn sm ghost danger" data-act="delMov" data-id="${m.id}">Excluir</button></td></tr>`;
   return `
   <div class="page-head">
-    <h1>Caixa nº ${cx.numero}</h1>
-    <button class="btn" data-act="movimento" data-t="suprimento">+ Suprimento</button>
-    <button class="btn" data-act="movimento" data-t="sangria">− Sangria / Retirada</button>
-    <button class="btn danger solid lg" data-act="fecharCaixa">Fechar caixa</button>
-    <div class="sub">Aberto em ${fmtDT(cx.abertura)}${cx.responsavel ? ` por ${esc(cx.responsavel)}` : ''}${pend ? ` · <b>${pend} pedido(s) ainda em andamento</b>` : ''}</div>
+    <h1>Caixa</h1>
+    <button class="btn primary" data-act="novaSaida">− Registrar saída</button>
+    <button class="btn danger solid" data-act="fecharCaixa">Fechar caixa</button>
+    <div class="sub">Aberto às ${fmtTime(cx.abertura)} de ${fmtD(bizDay(cx.abertura))}${pend ? ` · <b>${pend} pedido(s) ainda em andamento</b>` : ''}</div>
   </div>
-  <div class="grid g4 kpis">
-    <div class="card kpi accent"><div class="label">Vendido no caixa</div><div class="value">${money(st.fat)}</div><div class="foot">${st.pedidos} pedidos · ticket ${money(st.ticket)}</div></div>
-    <div class="card kpi"><div class="label">Dinheiro esperado na gaveta</div><div class="value">${money(r.esperado)}</div><div class="foot">fundo + vendas em dinheiro ± movimentos</div></div>
-    <div class="card kpi"><div class="label">Entradas digitais</div><div class="value">${money(st.fat - r.din)}</div><div class="foot">Pix + cartões</div></div>
-    <div class="card kpi"><div class="label">Cancelados</div><div class="value">${st.cancelados}</div><div class="foot">${money(st.valorCancelado)}</div></div>
+  <div class="grid g3 kpis">
+    <div class="card kpi"><div class="label">⬆ Entrou</div><div class="value pos">${money(st.fat)}</div><div class="foot">${st.pedidos} pedido(s) vendidos</div></div>
+    <div class="card kpi"><div class="label">⬇ Saiu</div><div class="value neg">${money(s.tot)}</div><div class="foot">${s.desp.length} gasto(s)</div></div>
+    <div class="card kpi accent"><div class="label">= Sobrou</div><div class="value">${money(sobrou)}</div><div class="foot">entrou − saiu</div></div>
   </div>
-  <div class="grid g3 mt">
-    <div class="card"><h3>Por forma de pagamento</h3>
-      <table><thead><tr><th>Forma</th><th class="r">Qtd</th><th class="r">Valor</th><th class="r">Taxa</th></tr></thead><tbody>
-      ${Object.keys(PAG).map(k => { const o = st.pag[k] || { qtd: 0, valor: 0, taxa: 0 }; return `<tr><td>${PAG[k]}</td><td class="r">${o.qtd}</td><td class="r">${money(o.valor)}</td><td class="r muted">${money(o.taxa)}</td></tr>`; }).join('')}
-      </tbody></table></div>
-    <div class="card"><h3>Conferência do dinheiro</h3>
-      <div class="sumline"><span class="muted">Fundo de troco</span><span>${money(cx.fundo)}</span></div>
-      <div class="sumline"><span class="muted">+ Vendas em dinheiro</span><span>${money(r.din)}</span></div>
-      <div class="sumline"><span class="muted">+ Suprimentos</span><span>${money(r.sup)}</span></div>
-      <div class="sumline"><span class="muted">− Sangrias / retiradas</span><span>${money(r.sang)}</span></div>
-      <div class="sumline big"><span>Deve ter na gaveta</span><span>${money(r.esperado)}</span></div>
+  <div class="grid g2 mt">
+    <div class="card"><h3>⬆ O que entrou</h3>
+      ${Object.keys(PAG).map(k => { const o = st.pag[k] || { qtd: 0, valor: 0 }; return `<div class="sumline"><span>${PAG[k]} <span class="muted small">${o.qtd ? `· ${o.qtd} pag.` : ''}</span></span><b>${money(o.valor)}</b></div>`; }).join('')}
+      <div class="sumline big"><span>Total</span><span class="pos">${money(st.fat)}</span></div>
+      ${st.cancelados ? `<div class="small muted mt">${st.cancelados} pedido(s) cancelado(s) não entram na conta (${money(st.valorCancelado)}).</div>` : ''}
     </div>
-    <div class="card"><h3>Movimentos do caixa</h3>
-      ${r.movs.length ? `<table><tbody>${r.movs.map(m => `<tr><td><span class="chip ${m.tipo === 'sangria' ? 'cancelado' : 'entregue'}">${m.tipo === 'sangria' ? 'Sangria' : 'Suprimento'}</span><div class="small muted">${fmtTime(m.ts)} · ${esc(m.motivo || '')}</div></td><td class="r"><b>${m.tipo === 'sangria' ? '−' : '+'}${money(m.valor)}</b><br><button class="btn sm danger" data-act="delMov" data-id="${m.id}">Excluir</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nenhuma sangria ou suprimento.</div>'}
+    <div class="card"><h3>⬇ O que saiu <button class="btn sm" style="margin-left:auto" data-act="novaSaida">+ Saída</button></h3>
+      ${s.desp.length || s.retiradas.length || s.suprimentos.length ? `<table><tbody>${s.desp.map(linhaSaida).join('')}${[...s.retiradas, ...s.suprimentos].sort((a, b) => a.ts - b.ts).map(linhaMov).join('')}</tbody></table>`
+        : '<div class="empty">Nada saiu ainda. Registre aqui compras, motoboy, gás, embalagens…</div>'}
     </div>
+  </div>
+  <div class="card mt"><h3>💵 Dinheiro na gaveta <button class="btn sm" style="margin-left:auto" data-act="movimento" data-t="suprimento">+ Colocar troco</button></h3>
+    <div class="sumline"><span class="muted">Troco da abertura</span><span>${money(cx.fundo)}</span></div>
+    <div class="sumline"><span class="muted">+ Vendas em dinheiro</span><span>${money(r.din)}</span></div>
+    ${r.sup ? `<div class="sumline"><span class="muted">+ Troco colocado</span><span>${money(r.sup)}</span></div>` : ''}
+    <div class="sumline"><span class="muted">− Saídas pagas com dinheiro da gaveta</span><span>${money(r.sang)}</span></div>
+    <div class="sumline big"><span>Deve ter na gaveta</span><span>${money(r.esperado)}</span></div>
   </div>
   ${histHtml}`;
+}
+function modalSaida() {
+  if (!caixaAberto()) return toast('Abra o caixa primeiro');
+  openModal('Registrar saída', `
+    <p class="muted small" style="margin-top:0">Todo dinheiro que saiu: compra de insumos, motoboy, gás, embalagens…</p>
+    <div class="form-grid">
+      <label class="f full">O que foi?<input type="text" id="sd-desc" placeholder="Ex.: mussarela, motoboy João"></label>
+      <label class="f">Valor (R$)<input type="text" inputmode="decimal" id="sd-valor" placeholder="0,00"></label>
+      <label class="f">Tipo<select id="sd-cat">${SAIDA_CATS.map(k => `<option value="${k}">${esc(DESP_CATS[k])}</option>`).join('')}<option value="retirada">Retirada do dono (não é gasto)</option></select></label>
+      <label class="f full">Pago com<select id="sd-forma"><option value="dinheiro">Dinheiro da gaveta</option><option value="pix">Pix</option><option value="cartao">Cartão</option></select></label>
+    </div>`,
+    `<button class="btn" data-act="closeModal">Cancelar</button><button class="btn primary lg" data-act="salvarSaida">Registrar saída</button>`);
+  setTimeout(() => $('#sd-desc')?.focus(), 50);
+}
+async function salvarSaida() {
+  const cx = caixaAberto(); if (!cx) return;
+  const descricao = val('sd-desc').trim(), valor = parseMoney(val('sd-valor')), cat = val('sd-cat'), forma = val('sd-forma');
+  if (valor <= 0) return toast('Informe o valor');
+  if (cat === 'retirada') {
+    S.movimentos.push({ id: uid(), caixaId: cx.id, ts: Date.now(), tipo: 'sangria', valor, motivo: descricao || 'Retirada do dono' });
+    await save('movimentos');
+  } else {
+    if (!descricao) return toast('Escreva o que foi');
+    const dia = bizDay(Date.now());
+    const d = { id: uid(), ts: Date.now(), caixaId: cx.id, descricao, valor, categoria: cat, fornecedorId: '', data: dia, vencimento: dia, fixa: false, pago: true, dataPagamento: dia, formaPagamento: forma, obs: '' };
+    if (forma === 'dinheiro') {
+      const mv = { id: uid(), caixaId: cx.id, ts: Date.now(), tipo: 'sangria', valor, motivo: `Saída: ${descricao}`, despesaId: d.id };
+      S.movimentos.push(mv); d.movId = mv.id;
+    }
+    S.despesas.push(d);
+    await save('despesas', 'movimentos');
+  }
+  closeModal(); render(); toast(`Saída de ${money(valor)} registrada`);
 }
 async function abrirCaixa() {
   if (caixaAberto()) return;
@@ -811,6 +857,8 @@ function modalFechar() {
     ${pend ? `<div class="alert warn" style="margin-bottom:12px">Há ${pend} pedido(s) ainda em preparo ou em entrega. Eles entram no fechamento mesmo assim.</div>` : ''}
     <div class="sumline"><span class="muted">Total vendido</span><b>${money(r.st.fat)}</b></div>
     ${Object.keys(PAG).map(k => `<div class="sumline"><span class="muted">${PAG[k]}</span><span>${money(r.st.pag[k]?.valor || 0)}</span></div>`).join('')}
+    <div class="sumline"><span class="muted">Troco da abertura</span><span>${money(cx.fundo)}</span></div>
+    <div class="sumline"><span class="muted">− Saídas pagas com dinheiro da gaveta</span><span>${money(r.sang)}</span></div>
     <div class="sumline big"><span>Dinheiro esperado na gaveta</span><span>${money(r.esperado)}</span></div>
     <div class="form-grid mt">
       <label class="f">Dinheiro contado na gaveta (R$)<input type="text" inputmode="decimal" id="fc-contado" data-inp="fcDiff" placeholder="Conte as notas e moedas"></label>
@@ -1312,6 +1360,14 @@ const ACT = {
     if (m.despesaId) { const d = S.despesas.find(x => x.id === m.despesaId); if (d) delete d.movId; }
     await save('movimentos', 'despesas'); render();
   },
+  novaSaida: modalSaida, salvarSaida,
+  async delSaida(el) {
+    const d = S.despesas.find(x => x.id === el.dataset.id);
+    if (!confirm(`Excluir a saída "${d.descricao}" de ${money(d.valor)}?`)) return;
+    S.despesas = S.despesas.filter(x => x !== d);
+    if (d.movId) S.movimentos = S.movimentos.filter(m => m.id !== d.movId);
+    await save('despesas', 'movimentos'); render(); toast('Saída excluída');
+  },
   pdfCaixa: el => pdfCaixa(S.caixas.find(c => c.id === el.dataset.id)),
   // painel
   periodo(el) { UI.periodo = el.dataset.p; render(); },
@@ -1435,7 +1491,6 @@ function fillCliente(c) {
   toast(`Cliente encontrado: ${c.nome || c.telefone}`);
 }
 const INP = {
-  busca(el) { UI.busca = el.value; const box = $('#orderList'); const cx = caixaAberto(); const list = pedidosVisiveis(); box.innerHTML = list.length ? `<div class="order-list">${list.map(p => orderCard(p, !!cx && p.caixaId === cx.id)).join('')}</div>` : '<div class="card empty">Nenhum pedido encontrado.</div>'; },
   cliBusca(el) { UI.cliBusca = el.value; const pos = el.selectionStart; rerender(); const n = $('[data-inp=cliBusca]'); n.focus(); n.setSelectionRange(pos, pos); },
   omSum() { renderOMSum(); },
   omQ(el) { OM._q = el.value; const pos = el.selectionStart; renderOMLeft(); const n = $('#om-q'); n.focus(); n.setSelectionRange(pos, pos); },
@@ -1461,9 +1516,9 @@ window.addEventListener('hashchange', render);
 (async () => {
   try { await load(); }
   catch (e) { document.body.innerHTML = `<p style="padding:30px">Não foi possível abrir o banco de dados local: ${esc(e.message)}</p>`; return; }
-  if (!location.hash) location.hash = caixaAberto() ? 'pedidos' : 'painel';
+  if (!location.hash) location.hash = 'pedidos';
   render();
   // Atualiza o painel/pedidos a cada minuto (horários e status)
-  setInterval(() => { if ($('#modal').hidden && ['painel'].includes(curView())) rerender(); }, 60000);
+  setInterval(() => { const a = document.activeElement; if ($('#modal').hidden && ['pedidos', 'painel'].includes(curView()) && !(a && /INPUT|SELECT|TEXTAREA/.test(a.tagName))) rerender(); }, 30000);
   if (!NATIVE && 'serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
