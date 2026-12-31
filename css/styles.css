@@ -305,3 +305,14 @@ textarea { resize: vertical; min-height: 60px; }
 @media print { .side, .btn { display: none !important; } }
 
 .cart-item.montando { border: 1px dashed var(--accent-2); border-radius: 8px; padding: 8px 10px; margin-top: 6px; background: var(--accent-soft); }
+
+.taxa-ped { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+
+.om-grid { grid-template-columns: minmax(0,1.25fr) minmax(0,1fr); align-items: start; }
+@media (max-width: 760px) { .om-grid { grid-template-columns: minmax(0,1fr); } }
+.sumline > :last-child { white-space: nowrap; }
+
+.pick-grid.combos { max-height: none; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); }
+.pick-grid.combos .ph { aspect-ratio: 3/4; }
+.combo-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+.combo-slots button { flex: 1 1 130px; text-align: left; }

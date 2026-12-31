@@ -39,8 +39,8 @@ const slug = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^
 const SIZES = ['P', 'M', 'G', 'F'];
 const PAG = { pix: 'Pix', credito: 'Crédito', debito: 'Débito', dinheiro: 'Dinheiro' };
 const STATUS = { preparo: 'Em preparo', saiu: 'Saiu p/ entrega', entregue: 'Entregue', cancelado: 'Cancelado' };
-const CATS = { pizza: 'Pizzas', borda: 'Bordas', bebida: 'Bebidas', adicional: 'Adicionais', outro: 'Outros' };
-const CAT_ICON = { pizza: '🍕', borda: '🧀', bebida: '🥤', adicional: '➕', outro: '🍽' };
+const CATS = { pizza: 'Pizzas', combo: 'Combos', borda: 'Bordas', bebida: 'Bebidas', adicional: 'Adicionais', outro: 'Outros' };
+const CAT_ICON = { pizza: '🍕', combo: '🎁', borda: '🧀', bebida: '🥤', adicional: '➕', outro: '🍽' };
 const DESP_CATS = {
   fornecedor: 'Fornecedor (insumos)', aluguel: 'Aluguel', energia: 'Energia', agua: 'Água', gas: 'Gás',
   internet: 'Internet/Telefone', motoboy: 'Motoboy/Entregas', funcionarios: 'Funcionários', impostos: 'Impostos/Taxas',
@@ -82,6 +82,7 @@ async function load() {
     await saveAll();
   }
   if (!S.settings.bebidasV2) { atualizarBebidas(); S.settings.bebidasV2 = true; await save('produtos', 'settings'); }
+  if (!S.settings.combosV1) { incluirCombos(); S.settings.combosV1 = true; await save('produtos', 'settings'); }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 }
 
@@ -162,6 +163,36 @@ function atualizarBebidas() {
   });
 }
 
+// Combos: preço fechado. pizzas = tamanho de cada pizza; bebida = palavras que o nome da bebida precisa ter
+const COMBOS = [
+  ['Combo Clone', ['G', 'G', 'P'], '', 90, '2g-p'],
+  ['Combo Clone 2', ['G', 'G'], 'Rochedo 2L', 77, '2g-r2'],
+  ['Combo Clone 2', ['G', 'G'], '', 73, '2g'],
+  ['Combo Perfeito', ['G', 'M'], 'Rochedo 2L', 68, 'g-m-r2'],
+  ['Combo Perfeito', ['G', 'M'], '', 63, 'g-m'],
+  ['Combo Perfeito', ['G', 'P'], 'Rochedo 1L', 58, 'g-p-r1'],
+  ['Combo Clone', ['M', 'M'], 'Rochedo 1L', 57, '2m-r1'],
+  ['Combo Perfeito', ['G', 'P'], '', 55, 'g-p'],
+  ['Pizza Clone', ['M', 'M'], '', 53, '2m'],
+  ['Combo', ['G'], 'Rochedo 1L', 40, 'g-r1'],
+  ['Combo', ['M'], 'Rochedo 1L', 32, 'm-r1'],
+  ['Combo', ['P'], 'Rochedo 1L', 23, 'p-r1'],
+];
+// Inclui os combos em quem já tem o cardápio (uma vez só)
+function incluirCombos() {
+  COMBOS.forEach(([nome, pizzas, bebida, preco, foto]) => S.produtos.push({ id: uid(), nome, categoria: 'combo', descricao: '', foto: `img/combo-${foto}.jpg`, preco, custo: 0, combo: { pizzas, bebida }, ativo: true }));
+}
+const comboTem = p => {
+  const c = p.combo || { pizzas: [], bebida: '' };
+  const pz = SIZES.map(k => [k, c.pizzas.filter(x => x === k).length]).filter(x => x[1]).sort((a, b) => SIZES.indexOf(b[0]) - SIZES.indexOf(a[0])).map(([k, n]) => `${n} ${k}`);
+  return [...pz, c.bebida].filter(Boolean).join(' + ');
+};
+const comboNome = p => `${p.nome} (${comboTem(p)})`;
+const comboBebidas = p => {
+  const w = norm(p.combo?.bebida).split(/\s+/).filter(Boolean);
+  return w.length ? S.produtos.filter(b => b.categoria === 'bebida' && b.ativo && w.every(x => norm(b.nome).split(/\s+/).includes(x))) : [];
+};
+
 // ---------- Acesso ----------
 const prod = id => S.produtos.find(p => p.id === id);
 const rotulo = p => (p.codigo ? p.codigo + ' · ' : '') + p.nome;
@@ -184,6 +215,9 @@ function precoPizza(size, saborIds, bordaId) {
   const bc = b ? (+b.custos?.[size] || +b.custo || 0) : 0;
   return { preco: r2(base + bp), custo: r2(custoBase + bc) };
 }
+// Combo em linhas: cada pizza e a bebida, para a cozinha ler fácil
+const comboLinhas = it => it.tipo === 'combo' ? [...it.pizzas.map(z => itemNome({ ...z, tipo: 'pizza' })), ...(it.bebida ? [it.bebida] : [])] : [];
+const comboHtml = it => comboLinhas(it).map(l => `<div class="small muted">• ${esc(l)}</div>`).join('');
 function itemNome(it) {
   if (it.tipo !== 'pizza') return it.nome;
   const n = it.sabores.length;
@@ -193,19 +227,22 @@ function itemNome(it) {
 const pagTexto = p => p.pagamentos.map(x => p.pagamentos.length > 1 ? `${PAG[x.forma]} ${money(x.valor)}` : PAG[x.forma]).join(' + ');
 
 // ---------- Cálculos ----------
+// Quanto a maquininha fica de cada pagamento. O cliente paga o total; a pizzaria recebe o total menos isso.
+const taxaPag = pg => r2((pg.valor || 0) * (pg.taxa || 0) / 100);
+const taxaPedido = p => r2(sum(p.pagamentos, taxaPag));
 function calc(peds) {
   const v = peds.filter(p => p.status !== 'cancelado');
   const canc = peds.filter(p => p.status === 'cancelado');
   const st = {
     pedidos: v.length, cancelados: canc.length, valorCancelado: sum(canc, p => p.total),
     fat: 0, sub: 0, entrega: 0, desconto: 0, taxas: 0, cmv: 0, pizzas: 0,
-    pag: {}, sabores: {}, produtos: {}, hora: Array(24).fill(0), horaQtd: Array(24).fill(0), dia: {}
+    pag: {}, sabores: {}, produtos: {}, combos: {}, hora: Array(24).fill(0), horaQtd: Array(24).fill(0), dia: {}
   };
   for (const p of v) {
     st.fat += p.total; st.sub += p.subtotal; st.entrega += p.taxaEntrega || 0; st.desconto += p.desconto || 0;
     for (const pg of p.pagamentos) {
       const o = st.pag[pg.forma] || (st.pag[pg.forma] = { qtd: 0, valor: 0, taxa: 0 });
-      const t = pg.valor * (pg.taxa || 0) / 100;
+      const t = taxaPag(pg);
       o.qtd++; o.valor += pg.valor; o.taxa += t; st.taxas += t;
     }
     for (const it of p.itens) {
@@ -213,6 +250,11 @@ function calc(peds) {
       if (it.tipo === 'pizza') {
         st.pizzas += it.qtd;
         it.sabores.forEach(s => { st.sabores[s.nome] = (st.sabores[s.nome] || 0) + it.qtd / it.sabores.length; });
+      } else if (it.tipo === 'combo') {
+        st.pizzas += it.qtd * it.pizzas.length;
+        it.pizzas.forEach(z => z.sabores.forEach(s => { st.sabores[s.nome] = (st.sabores[s.nome] || 0) + it.qtd / z.sabores.length; }));
+        const o = st.combos[it.nome] || (st.combos[it.nome] = { qtd: 0, valor: 0 });
+        o.qtd += it.qtd; o.valor += it.unit * it.qtd;
       } else {
         const o = st.produtos[it.nome] || (st.produtos[it.nome] = { qtd: 0, valor: 0 });
         o.qtd += it.qtd; o.valor += it.unit * it.qtd;
@@ -225,6 +267,7 @@ function calc(peds) {
     dd.qtd++; dd.valor += p.total;
   }
   st.ticket = st.pedidos ? st.fat / st.pedidos : 0;
+  st.taxas = r2(st.taxas); st.liq = r2(st.fat - st.taxas);
   return st;
 }
 function caixaResumo(cx) {
@@ -385,9 +428,10 @@ const fmtMin = m => { m = Math.max(0, Math.round(m)); return m < 60 ? `${m} min`
 const tsStatus = (p, s) => { const h = (p.historico || []).filter(x => x.status === s); return h.length ? h[h.length - 1].ts : null; };
 const LIMITE_ATRASO = 45;   // minutos sem sair = atrasado
 const LIMITE_ENTREGA = 60;  // minutos do pedido até a entrega
+const footTaxa = st => st.taxas ? ` · vendido ${money(st.fat)} − taxa ${money(st.taxas)}` : '';
 function vPainel() {
   const { r, peds, desp, st, totDesp } = dadosPeriodo();
-  const sobrou = st.fat - totDesp;
+  const sobrou = r2(st.liq - totDesp);
   const per = (k, t) => `<button class="${UI.periodo === k ? 'on' : ''}" data-act="periodo" data-p="${k}">${t}</button>`;
   const head = `
   <div class="page-head">
@@ -398,7 +442,7 @@ function vPainel() {
   <div class="filters"><div class="tabs">${per('caixa', 'Caixa atual')}${per('hoje', 'Hoje')}${per('7d', '7 dias')}${per('30d', '30 dias')}${per('mes', 'Este mês')}</div></div>`;
   const kpis = `
   <div class="grid g4 kpis">
-    <div class="card kpi"><div class="label">⬆ Entrou</div><div class="value pos">${money(st.fat)}</div><div class="foot">${st.pedidos} pedido(s)</div></div>
+    <div class="card kpi"><div class="label">⬆ Entrou</div><div class="value pos">${money(st.liq)}</div><div class="foot">${st.pedidos} pedido(s)${footTaxa(st)}</div></div>
     <div class="card kpi"><div class="label">⬇ Saiu</div><div class="value neg">${money(totDesp)}</div><div class="foot">${desp.length} gasto(s)</div></div>
     <div class="card kpi accent"><div class="label">= Sobrou</div><div class="value">${money(sobrou)}</div><div class="foot">entrou − saiu</div></div>
     <div class="card kpi"><div class="label">Ticket médio</div><div class="value">${money(st.ticket)}</div><div class="foot">${num(st.pizzas)} pizza(s)</div></div>
@@ -408,10 +452,12 @@ function vPainel() {
   // O que está dando certo
   const top = Object.entries(st.sabores).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, v]) => ({ label: k, value: v }));
   const beb = Object.entries(st.produtos).sort((a, b) => b[1].qtd - a[1].qtd)[0];
+  const cmb = Object.entries(st.combos).sort((a, b) => b[1].qtd - a[1].qtd)[0];
   const picoH = st.horaQtd.reduce((m, v, h) => v > st.horaQtd[m] ? h : m, 0);
   const pagTop = Object.entries(st.pag).sort((a, b) => b[1].qtd - a[1].qtd)[0];
   const linhas = [
     st.horaQtd[picoH] ? `🕖 Horário mais forte: <b>${pad(picoH)}h às ${pad((picoH + 1) % 24)}h</b> (${st.horaQtd[picoH]} pedido(s))` : '',
+    cmb ? `🎁 Combo mais vendido: <b>${esc(cmb[0])}</b> (${qtyFmt(cmb[1].qtd)})` : '',
     beb ? `🥤 Mais vendido fora as pizzas: <b>${esc(beb[0])}</b> (${qtyFmt(beb[1].qtd)})` : '',
     pagTop ? `💳 Pagamento mais usado: <b>${PAG[pagTop[0]]}</b> (${pagTop[1].qtd}×)` : '',
   ].filter(Boolean);
@@ -431,6 +477,7 @@ function vPainel() {
   if (tSaida.length) alertas.push(`<div class="alert ${media(tSaida) > LIMITE_ATRASO ? 'warn' : 'info'}">⏱ O pedido leva em média <b>${fmtMin(media(tSaida))}</b> para sair${tEnt.length ? ` e <b>${fmtMin(media(tEnt))}</b> até chegar no cliente` : ''}.</div>`);
   if (demorados) alertas.push(`<div class="alert warn">🛵 <b>${demorados} entrega(s)</b> passaram de ${LIMITE_ENTREGA} min.</div>`);
   if (validos.length >= 15 && parados.length) alertas.push(`<div class="alert info">🍕 <b>${parados.length} sabor(es) não venderam</b> neste período: <span class="small">${parados.slice(0, 12).map(p => esc(p.nome)).join(', ')}${parados.length > 12 ? '…' : ''}</span></div>`);
+  if (st.taxas) alertas.push(`<div class="alert info">💳 A maquininha ficou com <b>${money(st.taxas)}</b> das vendas.</div>`);
   if (sobrou < 0) alertas.push(`<div class="alert bad">⬇ Saiu mais dinheiro do que entrou: <b>${money(-sobrou)}</b> a menos.</div>`);
   if (!alertas.length) alertas.push(`<div class="alert good">👍 Nada fora do normal neste período.</div>`);
 
@@ -474,9 +521,10 @@ function orderCard(p) {
   return `<div class="order ${p.status}">
     <div class="top"><span class="num">#${p.numero}</span><span class="muted small">${fmtTime(p.ts)}</span>${tempo}</div>
     ${c.nome || c.endereco || c.telefone ? `<div class="who"><b>${esc(c.nome || c.telefone || 'Cliente')}</b>${c.bairro ? ` · ${esc(c.bairro)}` : ''}${c.endereco ? `<br><span class="muted small">📍 ${esc(c.endereco)}${c.ref ? ' · ' + esc(c.ref) : ''}</span>` : ''}</div>` : ''}
-    <ul>${p.itens.map(it => `<li>${it.qtd}× ${esc(itemNome(it))}${it.obs ? ` <i class="muted">(${esc(it.obs)})</i>` : ''}</li>`).join('')}</ul>
+    <ul>${p.itens.map(it => `<li>${it.qtd}× ${esc(itemNome(it))}${it.obs ? ` <i class="muted">(${esc(it.obs)})</i>` : ''}${comboHtml(it)}</li>`).join('')}</ul>
     ${p.obs ? `<div class="small muted">Obs.: ${esc(p.obs)}</div>` : ''}
     <div class="bottom"><span class="small">${esc(pagTexto(p))}${p.troco ? ` · <b>troco ${money(p.troco)}</b>` : ''}</span><span class="total">${money(p.total)}</span></div>
+    ${taxaPedido(p) ? `<div class="taxa-ped small"><span class="muted">Taxa da maquininha − ${money(taxaPedido(p))}</span><b>Recebe ${money(p.total - taxaPedido(p))}</b></div>` : ''}
     ${p.status === 'cancelado' ? `<div class="small muted">Motivo: ${esc(p.motivoCancel || '—')}</div>` : ''}
     <div class="actions">${next}<span class="sp"></span>${back}
       <button class="btn sm ghost" data-act="comanda" data-id="${id}" title="Imprimir / enviar comanda">🖨</button>
@@ -535,10 +583,10 @@ function abrirPedido(edit) {
     id: null, cliente: { nome: '', telefone: '', endereco: '', bairro: '', ref: '' }, itens: [],
     taxaEntrega: S.settings.taxaEntrega, desconto: 0, pagamentos: [{ forma: 'pix', valor: 0 }], trocoPara: 0, obs: ''
   };
-  Object.assign(OM, { _tab: 'pizza', _size: sizes.includes('G') ? 'G' : sizes[sizes.length - 1], _sabores: [], _borda: null, _obs: '', _qtd: 1, _q: '' });
+  Object.assign(OM, { _tab: 'pizza', _size: sizes.includes('G') ? 'G' : sizes[sizes.length - 1], _sabores: [], _borda: null, _obs: '', _qtd: 1, _q: '', _combo: null });
   const c = OM.cliente;
   const body = `
-  <div class="grid g2" style="grid-template-columns: minmax(0,1.25fr) minmax(0,1fr); align-items:start">
+  <div class="grid om-grid">
     <div id="om-left"></div>
     <div>
       <div class="card" style="box-shadow:none">
@@ -572,28 +620,70 @@ function abrirPedido(edit) {
   openModal(edit ? `Editar pedido #${edit.numero}` : 'Novo pedido', body, footer, 'wide');
   renderOMLeft(); renderOMCart(); renderOMPag(); renderOMSum();
 }
+// Lista de sabores para tocar (usada na pizza avulsa e no combo)
+function gradeSabores(size, sel, act, comPreco) {
+  const q = norm(OM._q);
+  const pizzas = S.produtos.filter(p => p.categoria === 'pizza' && p.ativo && +p.precos?.[size] && (!q || norm(p.codigo) === q || norm(p.nome).includes(q) || norm(p.descricao).includes(q)));
+  const grupos = [...new Set(pizzas.map(p => p.grupo || 'Pizzas'))].sort((a, b) => b.localeCompare(a));
+  const pick = p => `<button class="pick ${sel.includes(p.id) ? 'on' : ''}" data-act="${act}" data-id="${p.id}"><div class="ph" ${photoStyle(p)}>${photoInner(p)}</div><div class="t">${esc(rotulo(p))}</div>${comPreco ? `<div class="p">${money(p.precos[size])}</div>` : ''}</button>`;
+  return `<input type="search" id="om-q" placeholder="Buscar pelo número ou nome (ex.: 9, D1, frango)" value="${esc(OM._q)}" data-inp="omQ" style="margin-bottom:8px">
+      ${sel.length ? `<div class="small" style="margin-bottom:6px">Escolhido: <b>${sel.map(id => esc(prod(id)?.nome)).join(' + ')}</b></div>` : ''}
+      ${pizzas.length ? `<div class="pick-grid">${grupos.map(g => (grupos.length > 1 ? `<div class="pick-group">${esc(g)}</div>` : '') + pizzas.filter(p => (p.grupo || 'Pizzas') === g).map(pick).join('')).join('')}</div>` : '<div class="empty">Nenhum sabor encontrado.</div>'}`;
+}
+const bordaPreco = (b, size) => +b?.precos?.[size] || +b?.preco || 0;
+function bordasHtml(size, sel, act) {
+  const bordas = S.produtos.filter(p => p.categoria === 'borda' && p.ativo && bordaPreco(p, size));
+  return `<div class="seg"><button class="${!sel ? 'on' : ''}" data-act="${act}" data-id="">Sem borda</button>${bordas.map(b => `<button class="${sel === b.id ? 'on' : ''}" data-act="${act}" data-id="${b.id}">${esc(b.nome)} +${money(bordaPreco(b, size))}</button>`).join('')}</div>`;
+}
+// Aba Combos: primeiro escolhe o combo, depois o sabor de cada pizza
+function comboHtmlMontar() {
+  const c = OM._combo;
+  if (!c) {
+    const items = S.produtos.filter(p => p.categoria === 'combo' && p.ativo);
+    return `<div class="small muted" style="margin-bottom:8px">Toque no combo para escolher os sabores</div>
+      <div class="pick-grid combos">${items.map(p => `<button class="pick" data-act="omCombo" data-id="${p.id}"><div class="ph" ${photoStyle(p)}>${photoInner(p)}</div><div class="t">${esc(p.nome)}<div class="small muted">${esc(comboTem(p))}</div></div><div class="p"><b>${money(p.preco)}</b></div></button>`).join('')}</div>`;
+  }
+  const p = prod(c.id), z = c.pizzas[c.at], max = S.settings.maxSabores, bebs = comboBebidas(p);
+  const falta = c.pizzas.findIndex(x => !x.sabores.length);
+  const prox = z.sabores.length && falta >= 0;
+  return `<div class="combo-top"><div><b>${esc(p.nome)}</b> · ${money(p.preco)}<div class="small muted">${esc(comboTem(p))}</div></div><button class="btn sm" data-act="omComboSair">Trocar combo</button></div>
+    <div class="seg combo-slots">${c.pizzas.map((x, i) => `<button class="${i === c.at ? 'on' : ''}" data-act="omComboAt" data-i="${i}">${x.sabores.length ? '✔' : '○'} Pizza ${i + 1} · ${esc(tamNome(x.size))}<div class="small muted">${x.sabores.length ? x.sabores.map(id => esc(prod(id)?.nome)).join(' + ') : 'escolha o sabor'}</div></button>`).join('')}</div>
+    <div class="small muted" style="margin:14px 0 6px">Sabor da pizza ${c.at + 1}${max > 1 ? ` (até ${max})` : ''} · <b>${z.sabores.length}/${max}</b></div>
+    ${gradeSabores(z.size, z.sabores, 'omComboSabor', false)}
+    <div class="small muted" style="margin:14px 0 6px">Borda da pizza ${c.at + 1} (cobrada à parte)</div>
+    ${bordasHtml(z.size, z.borda, 'omComboBorda')}
+    ${bebs.length > 1 ? `<div class="small muted" style="margin:14px 0 6px">Refrigerante</div><div class="seg">${bebs.map(b => `<button class="${c.beb === b.id ? 'on' : ''}" data-act="omComboBeb" data-id="${b.id}">${esc(b.nome)}</button>`).join('')}</div>` : ''}
+    <label class="f mt">Observação do combo<input type="text" value="${esc(c.obs)}" placeholder="Ex.: calabresa sem cebola" data-inp="omCObs"></label>
+    ${prox ? `<button class="btn primary lg mt" style="width:100%;justify-content:center" data-act="omComboAt" data-i="${falta}">Escolher o sabor da pizza ${falta + 1} →</button>`
+      : `<button class="btn primary lg mt" style="width:100%;justify-content:center" data-act="omAddCombo" ${falta >= 0 ? 'disabled' : ''}>${falta >= 0 ? `Escolha o sabor da pizza ${c.at + 1}` : '+ Adicionar e escolher outro item'}</button>`}`;
+}
+// Combo que está sendo montado: já entra na soma, igual à pizza
+function comboMontado() {
+  const c = OM && OM._combo, p = c && prod(c.id);
+  if (!p) return null;
+  const beb = c.beb ? prod(c.beb) : null;
+  const unit = r2((+p.preco || 0) + sum(c.pizzas, z => z.borda ? bordaPreco(prod(z.borda), z.size) : 0));
+  const custo = +p.custo ? +p.custo + sum(c.pizzas, z => precoPizza(z.size, [], z.borda).custo) : sum(c.pizzas, z => precoPizza(z.size, z.sabores, z.borda).custo) + (+beb?.custo || 0);
+  return { id: uid(), tipo: 'combo', produtoId: p.id, nome: comboNome(p),
+    pizzas: c.pizzas.map(z => ({ tamanho: z.size, sabores: z.sabores.map(id => ({ id, nome: prod(id).nome })), borda: z.borda ? { id: z.borda, nome: prod(z.borda).nome } : null })),
+    bebida: beb ? beb.nome : (p.combo.bebida || ''), obs: c.obs.trim(), qtd: 1, unit, custo: r2(custo) };
+}
+const comboFalta = () => OM._combo ? OM._combo.pizzas.findIndex(z => !z.sabores.length) : -1;
 function renderOMLeft() {
   if (!OM) return;
-  const cats = ['pizza', 'bebida', 'adicional', 'outro'].filter(k => k === 'pizza' || S.produtos.some(p => p.categoria === k && p.ativo));
+  const rolagem = $('#om-left .pick-grid')?.scrollTop || 0;
+  const cats = ['pizza', 'combo', 'bebida', 'adicional', 'outro'].filter(k => k === 'pizza' || S.produtos.some(p => p.categoria === k && p.ativo));
   const tabs = `<div class="tabs" style="margin-bottom:14px">${cats.map(k => `<button class="${OM._tab === k ? 'on' : ''}" data-act="omTab" data-t="${k}">${CAT_ICON[k]} ${CATS[k]}</button>`).join('')}</div>`;
   let html;
   if (OM._tab === 'pizza') {
     const size = OM._size, max = S.settings.maxSabores;
-    const q = norm(OM._q);
-    const pizzas = S.produtos.filter(p => p.categoria === 'pizza' && p.ativo && +p.precos?.[size] && (!q || norm(p.codigo) === q || norm(p.nome).includes(q) || norm(p.descricao).includes(q)));
-    const grupos = [...new Set(pizzas.map(p => p.grupo || 'Pizzas'))].sort((a, b) => b.localeCompare(a));
-    const pick = p => `<button class="pick ${OM._sabores.includes(p.id) ? 'on' : ''}" data-act="omSabor" data-id="${p.id}"><div class="ph" ${photoStyle(p)}>${photoInner(p)}</div><div class="t">${esc(rotulo(p))}</div><div class="p">${money(p.precos[size])}</div></button>`;
-    const bordas = S.produtos.filter(p => p.categoria === 'borda' && p.ativo && (+p.precos?.[size] || +p.preco));
-    const pr = OM._sabores.length ? precoPizza(size, OM._sabores, OM._borda) : null;
     html = `
       <div class="small muted" style="margin-bottom:6px">Tamanho</div>
       <div class="seg">${sizesDisponiveis().map(k => `<button class="${size === k ? 'on' : ''}" data-act="omSize" data-s="${k}">${esc(tamNome(k))}</button>`).join('')}</div>
       <div class="small muted" style="margin:14px 0 6px">Sabores ${max > 1 ? `(até ${max} — meio a meio, preço pela ${S.settings.regraMeio === 'media' ? 'média' : 'mais cara'})` : ''} · <b>${OM._sabores.length}/${max}</b></div>
-      <input type="search" id="om-q" placeholder="Buscar pelo número ou nome (ex.: 9, D1, frango)" value="${esc(OM._q)}" data-inp="omQ" style="margin-bottom:8px">
-      ${OM._sabores.length ? `<div class="small" style="margin-bottom:6px">Escolhido: <b>${OM._sabores.map(id => esc(prod(id)?.nome)).join(' + ')}</b></div>` : ''}
-      ${pizzas.length ? `<div class="pick-grid">${grupos.map(g => (grupos.length > 1 ? `<div class="pick-group">${esc(g)}</div>` : '') + pizzas.filter(p => (p.grupo || 'Pizzas') === g).map(pick).join('')).join('')}</div>` : '<div class="empty">Nenhum sabor encontrado.</div>'}
+      ${gradeSabores(size, OM._sabores, 'omSabor', true)}
       <div class="small muted" style="margin:14px 0 6px">Borda</div>
-      <div class="seg"><button class="${!OM._borda ? 'on' : ''}" data-act="omBorda" data-id="">Sem borda</button>${bordas.map(b => `<button class="${OM._borda === b.id ? 'on' : ''}" data-act="omBorda" data-id="${b.id}">${esc(b.nome)} +${money(+b.precos?.[size] || +b.preco)}</button>`).join('')}</div>
+      ${bordasHtml(size, OM._borda, 'omBorda')}
       <div class="form-grid mt" style="grid-template-columns: 1fr auto">
         <label class="f">Observação da pizza<input type="text" id="om-pobs" value="${esc(OM._obs)}" placeholder="Ex.: sem cebola" data-inp="omPObs"></label>
         <label class="f">Qtd.<span class="qty" style="height:42px"><button data-act="omQtd" data-d="-1">−</button><b>${OM._qtd}</b><button data-act="omQtd" data-d="1">+</button></span></label>
@@ -601,12 +691,15 @@ function renderOMLeft() {
       <button class="btn primary lg mt" style="width:100%;justify-content:center" data-act="omAddPizza" ${OM._sabores.length ? '' : 'disabled'}>
         ${OM._sabores.length ? `+ Adicionar e escolher outra pizza` : 'Escolha o(s) sabor(es)'}
       </button>`;
+  } else if (OM._tab === 'combo') {
+    html = comboHtmlMontar();
   } else {
     const items = S.produtos.filter(p => p.categoria === OM._tab && p.ativo);
     html = `<div class="small muted" style="margin-bottom:8px">Toque para adicionar ao pedido</div>
       <div class="pick-grid" style="max-height:none">${items.map(p => `<button class="pick" data-act="omAddProd" data-id="${p.id}"><div class="ph" ${photoStyle(p)}>${photoInner(p)}</div><div class="t">${esc(p.nome)}</div><div class="p">${money(p.preco)}</div></button>`).join('')}</div>`;
   }
   $('#om-left').innerHTML = tabs + html;
+  const grade = $('#om-left .pick-grid'); if (grade) grade.scrollTop = rolagem;
   renderOMCart(); renderOMSum();
 }
 // Pizza que está sendo montada (sabor escolhido, sem apertar "Adicionar"): já entra na soma e no pedido
@@ -617,8 +710,8 @@ function pizzaMontada() {
   return { id: uid(), tipo: 'pizza', tamanho: OM._size, sabores: OM._sabores.map(id => ({ id, nome: prod(id).nome })), borda: b ? { id: b.id, nome: b.nome } : null, obs: (OM._obs || '').trim(), qtd: OM._qtd, unit: preco, custo };
 }
 function omTotals() {
-  const pm = pizzaMontada();
-  const sub = r2(sum(OM.itens, i => i.unit * i.qtd) + (pm ? pm.unit * pm.qtd : 0));
+  const pm = pizzaMontada(), cm = comboMontado();
+  const sub = r2(sum(OM.itens, i => i.unit * i.qtd) + (pm ? pm.unit * pm.qtd : 0) + (cm ? cm.unit : 0));
   const entrega = parseMoney(val('o-entrega'));
   const desc = parseMoney(val('o-desc'));
   return { sub, entrega, desc, total: r2(Math.max(0, sub + entrega - desc)) };
@@ -626,13 +719,15 @@ function omTotals() {
 function renderOMCart() {
   if (!OM) return;
   $('#om-cart').innerHTML = OM.itens.length ? OM.itens.map((it, i) => `
-    <div class="cart-item"><div><div>${esc(itemNome(it))}</div>${it.obs ? `<div class="small muted">${esc(it.obs)}</div>` : ''}
+    <div class="cart-item"><div><div>${esc(itemNome(it))}</div>${comboHtml(it)}${it.obs ? `<div class="small muted">${esc(it.obs)}</div>` : ''}
       <span class="qty small"><button data-act="omItemQtd" data-i="${i}" data-d="-1">−</button>${it.qtd}<button data-act="omItemQtd" data-i="${i}" data-d="1">+</button> × ${money(it.unit)}</span></div>
       <div style="text-align:right;white-space:nowrap"><b>${money(it.unit * it.qtd)}</b><br><button class="x" data-act="omItemDel" data-i="${i}" title="Remover">🗑</button></div></div>`).join('')
     : '';
   const pm = pizzaMontada();
   if (pm) $('#om-cart').innerHTML += `<div class="cart-item montando"><div><div>${esc(itemNome(pm))}</div><div class="small muted">escolhida agora · já está na soma</div><span class="small">${pm.qtd} × ${money(pm.unit)}</span></div><div style="text-align:right;white-space:nowrap"><b>${money(pm.unit * pm.qtd)}</b></div></div>`;
-  if (!OM.itens.length && !pm) $('#om-cart').innerHTML = '<div class="muted small" style="padding:8px 0">Nenhum item ainda. Escolha à esquerda.</div>';
+  const cm = comboMontado(), falta = comboFalta();
+  if (cm) $('#om-cart').innerHTML += `<div class="cart-item montando"><div><div>${esc(cm.nome)}</div>${comboHtml({ ...cm, pizzas: cm.pizzas.filter(z => z.sabores.length) })}<div class="small ${falta >= 0 ? 'neg' : 'muted'}">${falta >= 0 ? `falta o sabor da pizza ${falta + 1}` : 'escolhido agora · já está na soma'}</div></div><div style="text-align:right;white-space:nowrap"><b>${money(cm.unit)}</b><br><button class="x" data-act="omComboSair" title="Remover">🗑</button></div></div>`;
+  if (!OM.itens.length && !pm && !cm) $('#om-cart').innerHTML = '<div class="muted small" style="padding:8px 0">Nenhum item ainda. Escolha à esquerda.</div>';
 }
 function renderOMPag() {
   if (!OM) return;
@@ -659,17 +754,28 @@ function renderOMSum() {
   const din = OM.pagamentos.length > 1 ? sum(OM.pagamentos.filter(p => p.forma === 'dinheiro'), p => p.valor) : (OM.pagamentos[0].forma === 'dinheiro' ? t.total : 0);
   const tp = parseMoney(val('o-troco'));
   if (din && tp) extra += tp >= din ? `<div class="alert good" style="margin-top:6px">💵 Levar troco de <b>${money(tp - din)}</b></div>` : `<div class="alert bad" style="margin-top:6px">Troco para menor que o valor em dinheiro</div>`;
+  // taxa da maquininha: não muda o que o cliente paga, mostra o que sobra para a pizzaria
+  const pags = OM.pagamentos.length > 1 ? OM.pagamentos : [{ ...OM.pagamentos[0], valor: t.total }];
+  const comTaxa = pags.map(p => ({ forma: p.forma, valor: p.valor, taxa: +S.settings.taxas[p.forma] || 0 })).filter(p => taxaPag(p) > 0);
+  const taxa = r2(sum(comTaxa, taxaPag));
+  if (taxa) extra = comTaxa.map(p => `<div class="sumline"><span class="muted">− Taxa da maquininha (${PAG[p.forma]} ${num(p.taxa, 2)}%)</span><span class="neg">− ${money(taxaPag(p))}</span></div>`).join('') +
+    `<div class="sumline"><b>Você recebe</b><b class="pos">${money(t.total - taxa)}</b></div>` + extra;
   $('#om-sum').innerHTML = `
     <div class="sumline"><span class="muted">Itens</span><span>${money(t.sub)}</span></div>
     <div class="sumline"><span class="muted">Entrega</span><span>${money(t.entrega)}</span></div>
     ${t.desc ? `<div class="sumline"><span class="muted">Desconto</span><span>− ${money(t.desc)}</span></div>` : ''}
-    <div class="sumline big"><span>Total</span><span>${money(t.total)}</span></div>${extra}`;
+    <div class="sumline big"><span>${taxa ? 'Cliente paga' : 'Total'}</span><span>${money(t.total)}</span></div>${extra}`;
 }
 async function salvarPedido() {
   const cx = caixaAberto();
   if (!OM || !cx) return;
+  const falta = comboFalta();
+  if (falta >= 0) { OM._tab = 'combo'; OM._combo.at = falta; renderOMLeft(); return toast(`Falta escolher o sabor da pizza ${falta + 1} do combo`); }
+  const cm = comboMontado();
+  if (cm) { OM.itens.push(cm); OM._combo = null; }
   const pm = pizzaMontada();
   if (pm) { OM.itens.push(pm); Object.assign(OM, { _sabores: [], _borda: null, _obs: '', _qtd: 1, _q: '' }); }
+  if (cm || pm) renderOMLeft();
   if (!OM.itens.length) return toast('Escolha pelo menos um sabor ou item');
   const t = omTotals();
   if (OM.pagamentos.length === 1) OM.pagamentos[0].valor = t.total;
@@ -710,7 +816,7 @@ function comandaTexto(p) {
   if (c.nome) L.push(c.nome); if (c.telefone) L.push(c.telefone);
   if (c.endereco) L.push(`${c.endereco}${c.bairro ? ' - ' + c.bairro : ''}`); if (c.ref) L.push(`Ref: ${c.ref}`);
   L.push('');
-  p.itens.forEach(it => { L.push(`${it.qtd}x ${itemNome(it)} — ${money(it.unit * it.qtd)}`); if (it.obs) L.push(`   > ${it.obs}`); });
+  p.itens.forEach(it => { L.push(`${it.qtd}x ${itemNome(it)} — ${money(it.unit * it.qtd)}`); comboLinhas(it).forEach(l => L.push(`   - ${l}`)); if (it.obs) L.push(`   > ${it.obs}`); });
   L.push('', `Entrega: ${money(p.taxaEntrega)}`);
   if (p.desconto) L.push(`Desconto: -${money(p.desconto)}`);
   L.push(`*TOTAL: ${money(p.total)}*`, `Pagamento: ${pagTexto(p)}`);
@@ -734,7 +840,7 @@ function imprimirComanda(p) {
     <h2>${esc(S.settings.nome)}</h2><div class="c">Pedido <b>#${p.numero}</b> · ${fmtDT(p.ts)}</div><hr>
     ${c.nome ? `<div><b>${esc(c.nome)}</b></div>` : ''}${c.telefone ? `<div>${esc(c.telefone)}</div>` : ''}
     ${c.endereco ? `<div>${esc(c.endereco)}${c.bairro ? ' - ' + esc(c.bairro) : ''}</div>` : ''}${c.ref ? `<div>Ref: ${esc(c.ref)}</div>` : ''}<hr>
-    ${p.itens.map(it => `<div class="row"><span>${it.qtd}x ${esc(itemNome(it))}</span><span>${money(it.unit * it.qtd)}</span></div>${it.obs ? `<div>  &gt; ${esc(it.obs)}</div>` : ''}`).join('')}
+    ${p.itens.map(it => `<div class="row"><span>${it.qtd}x ${esc(itemNome(it))}</span><span>${money(it.unit * it.qtd)}</span></div>${comboLinhas(it).map(l => `<div>&nbsp;- ${esc(l)}</div>`).join('')}${it.obs ? `<div>  &gt; ${esc(it.obs)}</div>` : ''}`).join('')}
     <hr><div class="row"><span>Itens</span><span>${money(p.subtotal)}</span></div>
     <div class="row"><span>Entrega</span><span>${money(p.taxaEntrega)}</span></div>
     ${p.desconto ? `<div class="row"><span>Desconto</span><span>-${money(p.desconto)}</span></div>` : ''}
@@ -756,20 +862,21 @@ function saidasCaixa(cx) {
   const suprimentos = S.movimentos.filter(m => m.caixaId === cx.id && m.tipo === 'suprimento');
   return { desp, retiradas, suprimentos, tot: sum(desp, d => d.valor) };
 }
+const linhasTaxa = st => Object.keys(PAG).filter(k => st.pag[k]?.taxa).map(k => `<div class="sumline"><span class="muted">− Taxa da maquininha (${PAG[k]})</span><span class="neg">− ${money(st.pag[k].taxa)}</span></div>`).join('');
 function vCaixa() {
   const cx = caixaAberto();
   const hist = [...S.caixas].filter(c => c.status === 'fechado').sort((a, b) => b.abertura - a.abertura).slice(0, 30);
   const histHtml = `
     <div class="card mt"><h3>Caixas anteriores</h3>
     ${hist.length ? `<div class="table-wrap"><table><thead><tr><th>Dia</th><th class="r">Pedidos</th><th class="r">Entrou</th><th class="r">Saiu</th><th class="r">Gaveta</th><th></th></tr></thead><tbody>
-    ${hist.map(c => { const r = caixaResumo(c), s = saidasCaixa(c); return `<tr><td>${fmtDT(c.abertura)}</td><td class="r">${r.st.pedidos}</td><td class="r pos">${money(r.st.fat)}</td><td class="r neg">${money(s.tot)}</td>
+    ${hist.map(c => { const r = caixaResumo(c), s = saidasCaixa(c); return `<tr><td>${fmtDT(c.abertura)}</td><td class="r">${r.st.pedidos}</td><td class="r pos">${money(r.st.liq)}</td><td class="r neg">${money(s.tot)}</td>
       <td class="r ${Math.abs(c.diferenca) < 0.01 ? '' : c.diferenca > 0 ? 'pos' : 'neg'}">${Math.abs(c.diferenca) < 0.01 ? 'bateu' : (c.diferenca > 0 ? 'sobrou ' : 'faltou ') + money(Math.abs(c.diferenca))}</td>
       <td class="r"><button class="btn sm" data-act="pdfCaixa" data-id="${c.id}">⬇ PDF</button></td></tr>`; }).join('')}
     </tbody></table></div>` : '<div class="empty">Nenhum caixa fechado ainda.</div>'}</div>`;
   if (!cx) return `<div class="page-head"><h1>Caixa</h1><div class="sub">O caixa está fechado.</div></div>${cardAbrirCaixa()}${histHtml}`;
 
   const r = caixaResumo(cx), st = r.st, s = saidasCaixa(cx);
-  const sobrou = st.fat - s.tot;
+  const sobrou = r2(st.liq - s.tot);
   const pend = r.peds.filter(p => p.status === 'preparo' || p.status === 'saiu').length;
   const linhaSaida = d => `<tr><td>${esc(d.descricao)}<div class="small muted">${esc(DESP_CATS[d.categoria] || d.categoria)} · ${esc(FORMAS_DESP[d.formaPagamento] || '')}</div></td>
     <td class="r neg"><b>− ${money(d.valor)}</b><br><button class="btn sm ghost danger" data-act="delSaida" data-id="${d.id}">Excluir</button></td></tr>`;
@@ -783,14 +890,16 @@ function vCaixa() {
     <div class="sub">Aberto às ${fmtTime(cx.abertura)} de ${fmtD(bizDay(cx.abertura))}${pend ? ` · <b>${pend} pedido(s) ainda em andamento</b>` : ''}</div>
   </div>
   <div class="grid g3 kpis">
-    <div class="card kpi"><div class="label">⬆ Entrou</div><div class="value pos">${money(st.fat)}</div><div class="foot">${st.pedidos} pedido(s) vendidos</div></div>
+    <div class="card kpi"><div class="label">⬆ Entrou</div><div class="value pos">${money(st.liq)}</div><div class="foot">${st.pedidos} pedido(s)${footTaxa(st)}</div></div>
     <div class="card kpi"><div class="label">⬇ Saiu</div><div class="value neg">${money(s.tot)}</div><div class="foot">${s.desp.length} gasto(s)</div></div>
     <div class="card kpi accent"><div class="label">= Sobrou</div><div class="value">${money(sobrou)}</div><div class="foot">entrou − saiu</div></div>
   </div>
   <div class="grid g2 mt">
     <div class="card"><h3>⬆ O que entrou</h3>
       ${Object.keys(PAG).map(k => { const o = st.pag[k] || { qtd: 0, valor: 0 }; return `<div class="sumline"><span>${PAG[k]} <span class="muted small">${o.qtd ? `· ${o.qtd} pag.` : ''}</span></span><b>${money(o.valor)}</b></div>`; }).join('')}
-      <div class="sumline big"><span>Total</span><span class="pos">${money(st.fat)}</span></div>
+      ${st.taxas ? `<div class="sumline" style="border-top:1px solid var(--line-2);margin-top:6px;padding-top:10px"><span class="muted">Total vendido</span><span>${money(st.fat)}</span></div>
+      ${linhasTaxa(st)}` : ''}
+      <div class="sumline big"><span>${st.taxas ? 'Entrou de verdade' : 'Total'}</span><span class="pos">${money(st.liq)}</span></div>
       ${st.cancelados ? `<div class="small muted mt">${st.cancelados} pedido(s) cancelado(s) não entram na conta (${money(st.valorCancelado)}).</div>` : ''}
     </div>
     <div class="card"><h3>⬇ O que saiu <button class="btn sm" style="margin-left:auto" data-act="novaSaida">+ Saída</button></h3>
@@ -871,6 +980,7 @@ function modalFechar() {
     ${pend ? `<div class="alert warn" style="margin-bottom:12px">Há ${pend} pedido(s) ainda em preparo ou em entrega. Eles entram no fechamento mesmo assim.</div>` : ''}
     <div class="sumline"><span class="muted">Total vendido</span><b>${money(r.st.fat)}</b></div>
     ${Object.keys(PAG).map(k => `<div class="sumline"><span class="muted">${PAG[k]}</span><span>${money(r.st.pag[k]?.valor || 0)}</span></div>`).join('')}
+    ${r.st.taxas ? `${linhasTaxa(r.st)}<div class="sumline"><span class="muted">Vendido já sem a taxa</span><b>${money(r.st.liq)}</b></div>` : ''}
     <div class="sumline"><span class="muted">Troco da abertura</span><span>${money(cx.fundo)}</span></div>
     <div class="sumline"><span class="muted">− Saídas pagas com dinheiro da gaveta</span><span>${money(r.sang)}</span></div>
     <div class="sumline big"><span>Dinheiro esperado na gaveta</span><span>${money(r.esperado)}</span></div>
@@ -916,7 +1026,7 @@ function vCardapio() {
   <div class="filters"><div class="tabs">${Object.entries(CATS).map(([k, t]) => `<button class="${tab === k ? 'on' : ''}" data-act="cardTab" data-t="${k}">${CAT_ICON[k]} ${t} <span class="muted small">${S.produtos.filter(p => p.categoria === k).length}</span></button>`).join('')}</div></div>
   ${items.length ? `<div class="menu-grid">${items.map(p => `<div class="prod ${p.ativo ? '' : 'off'}" data-act="editProd" data-id="${p.id}" style="cursor:pointer">
     <div class="ph" ${photoStyle(p)}>${photoInner(p)}</div>
-    <div class="bd"><div class="nm">${esc(rotulo(p))} ${p.ativo ? '' : '<span class="chip neutral">pausado</span>'}</div>${p.grupo ? `<div class="small muted">${esc(p.grupo)}</div>` : ''}<div class="ds">${esc(p.descricao || '')}</div><div class="pr">${priceTxt(p)}</div></div></div>`).join('')}</div>`
+    <div class="bd"><div class="nm">${esc(rotulo(p))} ${p.ativo ? '' : '<span class="chip neutral">pausado</span>'}</div>${p.grupo ? `<div class="small muted">${esc(p.grupo)}</div>` : ''}<div class="ds">${esc(p.categoria === 'combo' ? [comboTem(p), p.descricao].filter(Boolean).join(' · ') : p.descricao || '')}</div><div class="pr">${priceTxt(p)}</div></div></div>`).join('')}</div>`
     : `<div class="card empty">Nenhum item em ${CATS[tab]}. <button class="btn sm primary" data-act="editProd" data-id="">Cadastrar</button></div>`}`;
 }
 let PHOTO = null;
@@ -938,14 +1048,17 @@ function modalProd(id) {
         <label class="f full">Descrição / ingredientes<input type="text" id="pf-desc" value="${esc(p.descricao || '')}"></label>
       </div>
     </div>
-    <div id="pf-precos" class="mt">${precoFields(porTam, p)}</div>`,
+    <div id="pf-precos" class="mt">${precoFields(porTam, p, p.categoria === 'combo')}</div>`,
     `${id ? `<button class="btn danger" data-act="delProd" data-id="${id}" style="margin-right:auto">Excluir</button>` : ''}<button class="btn" data-act="closeModal">Cancelar</button><button class="btn primary" data-act="salvarProd" data-id="${id || ''}">Salvar</button>`, 'mid');
 }
-function precoFields(porTam, p) {
+function precoFields(porTam, p, combo) {
   if (porTam) return `<table><thead><tr><th>Tamanho</th><th>Preço de venda (R$)</th><th>Custo dos insumos (R$)</th></tr></thead><tbody>
     ${SIZES.map(s => `<tr><td>${esc(tamNome(s))}</td><td><input type="text" inputmode="decimal" id="pf-p-${s}" value="${mIn(p.precos?.[s])}" placeholder="não vende"></td><td><input type="text" inputmode="decimal" id="pf-c-${s}" value="${mIn(p.custos?.[s])}" placeholder="opcional"></td></tr>`).join('')}
     </tbody></table><p class="small muted">Deixe o preço em branco nos tamanhos que não são vendidos.</p>`;
-  return `<div class="form-grid"><label class="f">Preço de venda (R$)<input type="text" inputmode="decimal" id="pf-preco" value="${mIn(p.preco)}"></label>
+  const qt = k => (p.combo?.pizzas || []).filter(x => x === k).length;
+  return `${combo ? `<div class="small muted" style="margin-bottom:6px">Quantas pizzas de cada tamanho vêm no combo</div>
+    <div class="form-grid" style="margin-bottom:12px">${SIZES.map(k => `<label class="f">${esc(tamNome(k))}<input type="number" min="0" max="9" id="pf-cb-${k}" value="${qt(k)}"></label>`).join('')}
+    <label class="f full">Refrigerante incluso<input type="text" id="pf-cb-beb" value="${esc(p.combo?.bebida || '')}" placeholder="Ex.: Rochedo 2L (deixe vazio se não tiver)"></label></div>` : ''}<div class="form-grid"><label class="f">Preço de venda (R$)<input type="text" inputmode="decimal" id="pf-preco" value="${mIn(p.preco)}"></label>
     <label class="f">Custo (R$)<input type="text" inputmode="decimal" id="pf-custo" value="${mIn(p.custo)}" placeholder="opcional"></label></div>`;
 }
 async function salvarProd(id) {
@@ -953,6 +1066,8 @@ async function salvarProd(id) {
   if (!nome) return toast('Informe o nome');
   const categoria = val('pf-cat');
   const porTam = categoria === 'pizza' || categoria === 'borda';
+  const combo = categoria === 'combo' ? ['F', 'G', 'M', 'P'].flatMap(k => Array(Math.min(9, Math.max(0, parseInt(val('pf-cb-' + k)) || 0))).fill(k)) : [];
+  if (categoria === 'combo' && !combo.length) return toast('Informe quantas pizzas vêm no combo');
   const p = id ? prod(id) : { id: uid() };
   Object.assign(p, { nome, categoria, codigo: val('pf-cod').trim(), grupo: categoria === 'pizza' ? val('pf-grupo') : '', descricao: val('pf-desc').trim(), foto: PHOTO, ativo: chk('pf-ativo'), exemplo: false });
   if (porTam) {
@@ -963,6 +1078,7 @@ async function salvarProd(id) {
   } else {
     p.preco = parseMoney(val('pf-preco')); p.custo = parseMoney(val('pf-custo'));
     if (!p.preco) return toast('Informe o preço');
+    if (categoria === 'combo') p.combo = { pizzas: combo, bebida: val('pf-cb-beb').trim() }; else delete p.combo;
     delete p.precos; delete p.custos;
   }
   if (!id) S.produtos.push(p);
@@ -1164,7 +1280,7 @@ function vAjustes() {
       <label class="f">Máximo de sabores por pizza<select id="aj-max">${[1, 2, 3, 4].map(n => `<option ${+s.maxSabores === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       ${SIZES.map(k => `<label class="f">Nome do tamanho ${k}<input type="text" id="aj-tam-${k}" value="${esc(s.tamanhos[k])}"></label>`).join('')}
     </div></div>
-    <div class="card"><h3>Taxas da maquininha (%)</h3><p class="small muted" style="margin-top:0">Usadas para mostrar quanto realmente entra de cada venda.</p><div class="form-grid">
+    <div class="card"><h3>Taxas da maquininha (%)</h3><p class="small muted" style="margin-top:0">Descontadas de cada pedido para mostrar quanto realmente entra. Mudar aqui vale para os próximos pedidos.</p><div class="form-grid">
       ${Object.keys(PAG).map(k => `<label class="f">${PAG[k]}<input type="text" inputmode="decimal" id="aj-tx-${k}" value="${String(s.taxas[k] ?? 0).replace('.', ',')}"></label>`).join('')}
     </div></div>
     <div class="card"><h3>Backup dos dados</h3>
@@ -1211,6 +1327,11 @@ function pdfResumoVendas(R, st) {
   const sab = Object.entries(st.sabores).sort((a, b) => b[1] - a[1]);
   R.h2('Sabores vendidos');
   R.table([{ t: 'Sabor', w: 300 }, { t: 'Quantidade (pizzas)', w: 150, a: 'right' }], sab.map(([k, v]) => [k, qtyFmt(v)]), { empty: 'Nenhuma pizza vendida.' });
+  const cb = Object.entries(st.combos).sort((a, b) => b[1].qtd - a[1].qtd);
+  if (cb.length) {
+    R.h2('Combos');
+    R.table([{ t: 'Combo', w: 300 }, { t: 'Qtd', w: 80, a: 'right' }, { t: 'Valor', w: 120, a: 'right' }], cb.map(([k, v]) => [k, qtyFmt(v.qtd), money(v.valor)]));
+  }
   const pr = Object.entries(st.produtos).sort((a, b) => b[1].qtd - a[1].qtd);
   if (pr.length) {
     R.h2('Bebidas e outros itens');
@@ -1220,7 +1341,7 @@ function pdfResumoVendas(R, st) {
 function pdfListaPedidos(R, peds) {
   R.h2('Pedidos');
   R.table([{ t: 'Nº', w: 34 }, { t: 'Hora', w: 46 }, { t: 'Cliente', w: 120 }, { t: 'Itens', w: 170 }, { t: 'Pagamento', w: 90 }, { t: 'Status', w: 66 }, { t: 'Total', w: 66, a: 'right' }],
-    [...peds].sort((a, b) => a.ts - b.ts).map(p => [String(p.numero), fmtTime(p.ts), p.cliente.nome || p.cliente.telefone || '-', p.itens.map(i => `${i.qtd}x ${i.tipo === 'pizza' ? i.sabores.map(s => s.nome).join('/') : i.nome}`).join(', '), pagTexto(p), STATUS[p.status], money(p.total)]),
+    [...peds].sort((a, b) => a.ts - b.ts).map(p => [String(p.numero), fmtTime(p.ts), p.cliente.nome || p.cliente.telefone || '-', p.itens.map(i => `${i.qtd}x ${i.tipo === 'pizza' ? i.sabores.map(s => s.nome).join('/') : i.nome}${i.tipo === 'combo' ? ': ' + i.pizzas.map(z => z.sabores.map(s => s.nome).join('/')).join(' + ') : ''}`).join(', '), pagTexto(p), STATUS[p.status], money(p.total)]),
     { empty: 'Nenhum pedido.' });
 }
 function pdfCaixa(cx) {
@@ -1320,7 +1441,30 @@ const ACT = {
     await save('pedidos'); rerender();
   },
   // modal do pedido
-  omTab(el) { OM._tab = el.dataset.t; renderOMLeft(); },
+  omTab(el) { OM._tab = el.dataset.t; OM._q = ''; renderOMLeft(); },
+  omCombo(el) {
+    const p = prod(el.dataset.id);
+    if (!p.combo?.pizzas.length) return toast('Este combo está sem pizzas. Edite em Mais > Cardápio.');
+    OM._combo = { id: p.id, at: 0, beb: comboBebidas(p)[0]?.id || null, obs: '', pizzas: p.combo.pizzas.map(size => ({ size, sabores: [], borda: null })) };
+    OM._q = ''; renderOMLeft();
+  },
+  omComboSair() { OM._combo = null; OM._q = ''; renderOMLeft(); },
+  omComboAt(el) { OM._combo.at = +el.dataset.i; OM._q = ''; renderOMLeft(); const g = $('#om-left .pick-grid'); if (g) g.scrollTop = 0; $('.combo-top')?.scrollIntoView({ block: 'nearest' }); },
+  omComboSabor(el) {
+    const z = OM._combo.pizzas[OM._combo.at], id = el.dataset.id, max = S.settings.maxSabores;
+    if (z.sabores.includes(id)) z.sabores = z.sabores.filter(x => x !== id);
+    else if (max === 1) z.sabores = [id];
+    else if (z.sabores.length < max) z.sabores.push(id);
+    else return toast(`Máximo de ${max} sabores por pizza`);
+    renderOMLeft();
+  },
+  omComboBorda(el) { OM._combo.pizzas[OM._combo.at].borda = el.dataset.id || null; renderOMLeft(); },
+  omComboBeb(el) { OM._combo.beb = el.dataset.id; renderOMLeft(); },
+  omAddCombo() {
+    if (comboFalta() >= 0) return;
+    OM.itens.push(comboMontado()); OM._combo = null; OM._q = '';
+    renderOMLeft(); toast('Combo adicionado');
+  },
   omSize(el) {
     OM._size = el.dataset.s;
     OM._sabores = OM._sabores.filter(id => +prod(id)?.precos?.[OM._size]);
@@ -1463,7 +1607,7 @@ const CHG = {
     const porTam = el.value === 'pizza' || el.value === 'borda';
     const cur = { precos: {}, custos: {}, preco: parseMoney(val('pf-preco')), custo: parseMoney(val('pf-custo')) };
     SIZES.forEach(s => { cur.precos[s] = parseMoney(val('pf-p-' + s)) || ''; cur.custos[s] = parseMoney(val('pf-c-' + s)) || ''; });
-    $('#pf-precos').innerHTML = precoFields(porTam, cur);
+    $('#pf-precos').innerHTML = precoFields(porTam, cur, el.value === 'combo');
   },
   async foto(el) {
     const f = el.files[0]; if (!f) return;
@@ -1507,6 +1651,7 @@ const INP = {
   omSum() { renderOMSum(); },
   omQ(el) { OM._q = el.value; const pos = el.selectionStart; renderOMLeft(); const n = $('#om-q'); n.focus(); n.setSelectionRange(pos, pos); },
   omPObs(el) { OM._obs = el.value; },
+  omCObs(el) { OM._combo.obs = el.value; },
   omPagVal(el) { OM.pagamentos[+el.dataset.i].valor = parseMoney(el.value); renderOMSum(); },
   fcDiff(el) {
     const esp = +el.dataset.esperado, c = parseMoney(el.value), d = r2(c - esp);
